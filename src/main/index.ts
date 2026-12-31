@@ -8,6 +8,10 @@ import { IPC, type AgentUiEvent, type ImageAttachment, type PromptRequest } from
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const rendererUrl = process.env.ELECTRON_RENDERER_URL
 
+// In a packaged build the icon is embedded in the executable; in dev we point
+// Electron at the generated PNG so the window/taskbar shows the app logo.
+const devIcon = path.join(currentDir, '../../build/icon.png')
+
 const agentHost = new AgentHost()
 let mainWindow: BrowserWindow | null = null
 let workspace = process.cwd()
@@ -20,6 +24,7 @@ function createWindow(): void {
     minHeight: 560,
     backgroundColor: '#11131a',
     title: 'Tuo Agent',
+    icon: app.isPackaged ? undefined : devIcon,
     show: false,
     webPreferences: {
       preload: path.join(currentDir, '../preload/index.cjs'),
@@ -158,6 +163,8 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(async () => {
+  // Windows groups the window under our own taskbar entry (with the app icon).
+  app.setAppUserModelId('com.tuoagent.desktop')
   registerIpc()
   createWindow()
 

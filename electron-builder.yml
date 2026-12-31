@@ -3,6 +3,7 @@ productName: Tuo Agent
 directories:
   output: release
   buildResources: build
+icon: build/icon.ico
 files:
   - out/**
   - package.json
@@ -11,6 +12,7 @@ asarUnpack:
   - '**/node_modules/@silvia-odwyer/photon-node/**'
 npmRebuild: false
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
