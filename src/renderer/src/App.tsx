@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { AgentUiEvent, ImageAttachment, QueueBehavior } from '../../shared/protocol.js'
 import { initialState, reducer, type Entry, type MessageEntry } from './state.js'
 import { useI18n } from './i18n/index.js'
-import { locales, type Locale } from './i18n/translations.js'
-import { useTheme } from './theme.js'
 import { Composer } from './components/Composer.js'
 import { Hero } from './components/Hero.js'
 import { Markdown } from './components/Markdown.js'
@@ -15,12 +13,11 @@ import { StatsPills } from './components/StatsPills.js'
 
 export default function App(): React.JSX.Element {
   const [state, dispatch] = useReducer(reducer, initialState)
-  const { t, locale, setLocale } = useI18n()
+  const { t } = useI18n()
   const [input, setInput] = useState('')
   const [behavior, setBehavior] = useState<QueueBehavior>('followUp')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { resolved: theme, setPreference: setTheme } = useTheme()
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -90,6 +87,7 @@ export default function App(): React.JSX.Element {
         running={state.running}
         onNewSession={() => void window.agent.newSession()}
         onPickWorkspace={() => void window.agent.pickWorkspace()}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main className="center">
@@ -103,62 +101,13 @@ export default function App(): React.JSX.Element {
               {state.cwd}
             </span>
           </div>
-          <div className="top-strip-right">
-            <div className="locale-switch" role="group" aria-label={t('sidebar.language')}>
-              {(Object.keys(locales) as Locale[]).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  className={`locale-option ${locale === code ? 'active' : ''}`}
-                  onClick={() => setLocale(code)}
-                >
-                  {locales[code].name}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="strip-button"
-              onClick={() => setSettingsOpen(true)}
-              title={t('strip.settings')}
-            >
-              <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-                <path
-                  d="M8 5.6A2.4 2.4 0 1 0 8 10.4 2.4 2.4 0 0 0 8 5.6Z"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                />
-                <path
-                  d="M6.7 1.6h2.6l.4 1.6 1.5.9 1.6-.5 1.3 2.2-1.2 1.2v1.8l1.2 1.2-1.3 2.2-1.6-.5-1.5.9-.4 1.6H6.7l-.4-1.6-1.5-.9-1.6.5-1.3-2.2 1.2-1.2V6.9L2 5.7l1.3-2.2 1.6.5 1.5-.9Z"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              {t('strip.settings')}
-            </button>
-            <button
-              type="button"
-              className="strip-button"
-              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            >
-              {theme === 'dark' ? t('strip.themeLight') : t('strip.themeDark')}
-            </button>
-            <button
-              type="button"
-              className="strip-button"
-              onClick={() => void window.agent.newSession()}
-            >
-              {t('strip.newSession')}
-            </button>
-            {state.running ? (
+          {state.running ? (
+            <div className="top-strip-right">
               <button type="button" className="strip-button danger" onClick={() => void window.agent.abort()}>
                 {t('strip.stop')}
               </button>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </header>
 
         <div className="chat-scroll" ref={scrollRef}>

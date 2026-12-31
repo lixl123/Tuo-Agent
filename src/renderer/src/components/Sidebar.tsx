@@ -7,6 +7,7 @@ export interface SidebarProps {
   model: string | null
   onNewSession: () => void
   onPickWorkspace: () => void
+  onOpenSettings: () => void
   running: boolean
 }
 
@@ -80,13 +81,37 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
 
       <div className="sidebar-foot">
         {!props.collapsed ? (
-          <>
+          <div className="sidebar-foot-status">
             <span className={`sidebar-status ${props.running ? 'running' : ''}`}>
               {props.running ? t('sidebar.statusWorking') : t('sidebar.statusIdle')}
             </span>
             <span className="sidebar-model truncate">{props.model ?? '—'}</span>
-          </>
+          </div>
         ) : null}
+        <button
+          type="button"
+          className="sidebar-action sidebar-settings"
+          onClick={props.onOpenSettings}
+          aria-label={t('sidebar.settings')}
+          title={t('sidebar.settings')}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+            <path
+              d="M8 5.6A2.4 2.4 0 1 0 8 10.4 2.4 2.4 0 0 0 8 5.6Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+            />
+            <path
+              d="M6.7 1.6h2.6l.4 1.6 1.5.9 1.6-.5 1.3 2.2-1.2 1.2v1.8l1.2 1.2-1.3 2.2-1.6-.5-1.5.9-.4 1.6H6.7l-.4-1.6-1.5-.9-1.6.5-1.3-2.2 1.2-1.2V6.9L2 5.7l1.3-2.2 1.6.5 1.5-.9Z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+          </svg>
+          {!props.collapsed ? <span>{t('sidebar.settings')}</span> : null}
+        </button>
       </div>
     </aside>
   )

@@ -16,16 +16,12 @@ export const en = {
   'sidebar.statusWorking': 'Agent is working',
   'sidebar.collapse': 'Collapse sidebar',
   'sidebar.expand': 'Expand sidebar',
-  'sidebar.language': 'Language',
+  'sidebar.settings': 'Settings',
 
   'strip.ready': 'Ready',
   'strip.working': 'Working…',
   'strip.starting': 'Starting…',
-  'strip.themeLight': 'Light',
-  'strip.themeDark': 'Dark',
-  'strip.newSession': 'New session',
   'strip.stop': 'Stop',
-  'strip.settings': 'Settings',
 
   'hero.title': 'What can I do for this workspace?',
   'hero.subtitle':
@@ -85,16 +81,12 @@ export const zh: Record<TranslationKey, string> = {
   'sidebar.statusWorking': 'Agent 正在工作',
   'sidebar.collapse': '收起侧边栏',
   'sidebar.expand': '展开侧边栏',
-  'sidebar.language': '语言',
+  'sidebar.settings': '设置',
 
   'strip.ready': '就绪',
   'strip.working': '执行中…',
   'strip.starting': '启动中…',
-  'strip.themeLight': '浅色',
-  'strip.themeDark': '深色',
-  'strip.newSession': '新建会话',
   'strip.stop': '停止',
-  'strip.settings': '设置',
 
   'hero.title': '这个工作目录能做什么？',
   'hero.subtitle': 'Agent 会在所选目录内读写文件、执行命令，所有步骤都会实时展示在下方。',

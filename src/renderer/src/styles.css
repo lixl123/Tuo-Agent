@@ -283,36 +283,6 @@ button {
   border-color: var(--ds-border-l2);
 }
 
-.locale-switch {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  border: 0.5px solid var(--ds-border-l2);
-  border-radius: var(--ds-radius-md);
-  background: transparent;
-}
-
-.locale-option {
-  height: 24px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--ds-radius-sm);
-  background: transparent;
-  color: var(--ds-label-caption);
-  cursor: pointer;
-  font-size: 12px;
-  transition: background var(--ds-duration-fast) var(--ds-ease), color var(--ds-duration-fast) var(--ds-ease);
-}
-
-.locale-option:hover {
-  color: var(--ds-label-primary);
-}
-
-.locale-option.active {
-  background: var(--ds-bg-layer-2);
-  color: var(--ds-label-primary);
-}
-
 .sidebar-body {
   flex: 1;
   min-height: 0;
@@ -374,12 +344,24 @@ button {
 
 .sidebar-foot {
   border-top: 0.5px solid var(--ds-border-l1);
-  padding: 10px 14px;
+  padding: 10px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ds-label-caption);
+}
+
+.sidebar-foot-status {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 11px;
-  color: var(--ds-label-caption);
+  padding: 0 4px 8px;
+  border-bottom: 0.5px solid var(--ds-border-l1);
+}
+
+.sidebar-settings {
+  flex: none;
 }
 
 .sidebar-status.running {
@@ -426,7 +408,9 @@ button {
 
 .top-strip-right {
   display: flex;
+  align-items: center;
   gap: 8px;
+  flex: none;
 }
 
 .status-dot {
