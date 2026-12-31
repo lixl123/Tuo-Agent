@@ -1,0 +1,237 @@
+/* --- composer image attachments (thumbnail rail, preview, drop hint) --- */
+
+.img-att-rail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-scroll-thumb) transparent;
+}
+
+.img-att-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  max-width: 232px;
+  padding: 4px 6px 4px 4px;
+  border: 0.5px solid var(--ds-border-l2);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-bg-layer-1);
+  transition: border-color var(--ds-duration-fast) var(--ds-ease), background var(--ds-duration-fast) var(--ds-ease);
+}
+
+.img-att-item:hover {
+  border-color: var(--ds-border-l3);
+  background: var(--ds-bg-layer-2);
+}
+
+.img-att-thumb {
+  display: block;
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0.5px solid var(--ds-border-l1);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-bg-layer-3);
+  overflow: hidden;
+  cursor: zoom-in;
+  transition: transform var(--ds-duration-fast) var(--ds-ease);
+}
+
+.img-att-thumb:hover {
+  transform: scale(1.03);
+}
+
+.img-att-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.img-att-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.img-att-name {
+  max-width: 120px;
+  color: var(--ds-label-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.img-att-size {
+  color: var(--ds-label-caption);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.img-att-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0.5px solid var(--ds-border-l1);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ds-label-tertiary);
+  cursor: pointer;
+  transition: color var(--ds-duration-fast) var(--ds-ease), border-color var(--ds-duration-fast) var(--ds-ease),
+    background var(--ds-duration-fast) var(--ds-ease);
+}
+
+.img-att-remove:hover {
+  color: var(--ds-red-400);
+  border-color: rgba(242, 90, 90, 0.4);
+  background: var(--ds-bg-layer-3);
+}
+
+/* preview overlay */
+
+.img-att-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(15, 17, 21, 0.72);
+  backdrop-filter: blur(6px);
+  animation: img-att-fade var(--ds-duration) var(--ds-ease);
+}
+
+.img-att-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(88vw, 960px);
+  max-height: 86vh;
+  padding: 8px;
+  border: 0.5px solid var(--ds-border-l2);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-bg-layer-1);
+  box-shadow: var(--ds-elevation-soft);
+}
+
+.img-att-full {
+  display: block;
+  max-width: 100%;
+  max-height: calc(86vh - 56px);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-bg-base);
+  object-fit: contain;
+}
+
+.img-att-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  color: var(--ds-label-secondary);
+  font-size: 12px;
+}
+
+.img-att-bar-name {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.img-att-bar-size,
+.img-att-bar-hint {
+  color: var(--ds-label-caption);
+}
+
+.img-att-bar-hint {
+  margin-left: auto;
+}
+
+.img-att-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0.5px solid var(--ds-border-l2);
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--ds-label-secondary);
+  cursor: pointer;
+  transition: color var(--ds-duration-fast) var(--ds-ease), background var(--ds-duration-fast) var(--ds-ease);
+}
+
+.img-att-close:hover {
+  color: var(--ds-label-primary);
+  background: var(--ds-bg-layer-2);
+}
+
+/* drop hint inside the composer card */
+
+.img-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 0.5px dashed var(--ds-brand);
+  border-radius: var(--ds-radius-panel);
+  background: color-mix(in srgb, var(--ds-brand) 10%, var(--ds-bg-input));
+  pointer-events: none;
+  animation: img-att-fade var(--ds-duration-fast) var(--ds-ease);
+}
+
+.img-drop-hint {
+  color: var(--ds-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.img-drop-sub {
+  color: var(--ds-label-tertiary);
+  font-size: 12px;
+}
+
+.img-att-notice {
+  padding: 0 12px;
+  color: var(--ds-red-400);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.composer-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.composer-add-image {
+  flex: 0 0 auto;
+}
+
+@keyframes img-att-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

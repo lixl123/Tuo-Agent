@@ -1,0 +1,20 @@
+appId: com.tuoagent.desktop
+productName: Tuo Agent
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  # wasm/native helpers used by the pi SDK for image conversion
+  - '**/node_modules/@silvia-odwyer/photon-node/**'
+npmRebuild: false
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: ${productName}-${version}-setup.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

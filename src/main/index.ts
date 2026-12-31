@@ -1,0 +1,213 @@
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { AgentHost } from './agent-host.js'
+import { IPC, type AgentUiEvent, type ImageAttachment, type PromptRequest } from '../shared/protocol.js'
+
+const currentDir = path.dirname(fileURLToPath(import.meta.url))
+const rendererUrl = process.env.ELECTRON_RENDERER_URL
+
+const agentHost = new AgentHost()
+let mainWindow: BrowserWindow | null = null
+let workspace = process.cwd()
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1200,
+    height: 820,
+    minWidth: 720,
+    minHeight: 560,
+    backgroundColor: '#11131a',
+    title: 'Tuo Agent',
+    show: false,
+    webPreferences: {
+      preload: path.join(currentDir, '../preload/index.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  mainWindow.on('ready-to-show', () => mainWindow?.show())
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  if (rendererUrl) {
+    void mainWindow.loadURL(rendererUrl)
+  } else {
+    // HR_LANG=en|zh forces a locale, HR_SEARCH adds query params (deep links).
+    const lang = process.env.HR_LANG
+    const extra = process.env.HR_SEARCH
+    const params = new URLSearchParams()
+    if (lang) params.set('lang', lang)
+    if (extra) {
+      for (const [key, value] of new URLSearchParams(extra)) params.set(key, value)
+    }
+    const search = params.toString()
+    void mainWindow.loadFile(path.join(currentDir, '../renderer/index.html'), {
+      search: search || undefined
+    })
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+function sendToRenderer(event: AgentUiEvent): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC.event, event)
+  }
+}
+
+agentHost.onEvent(sendToRenderer)
+
+function registerIpc(): void {
+  ipcMain.handle(IPC.prompt, async (_event, request: PromptRequest) => {
+    await agentHost.prompt(
+      request?.text ?? '',
+      request?.behavior ?? 'followUp',
+      request?.images ?? []
+    )
+  })
+
+  ipcMain.handle(IPC.abort, async () => {
+    await agentHost.abort()
+  })
+
+  ipcMain.handle(IPC.state, async () => agentHost.state())
+
+  ipcMain.handle(IPC.newSession, async () => {
+    await agentHost.start(workspace)
+  })
+
+  ipcMain.handle(IPC.pickWorkspace, async () => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: 'Select workspace folder',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (result.canceled || result.filePaths.length === 0) return agentHost.state()
+    workspace = result.filePaths[0]
+    await agentHost.start(workspace)
+    return agentHost.state()
+  })
+
+  ipcMain.handle(IPC.demoImage, async (): Promise<ImageAttachment | null> => {
+    // Dev helper: a generated red PNG so the attachment UI can be exercised
+    // without picking a file from disk.
+    return {
+      id: `demo-${Date.now()}`,
+      name: 'demo-red.png',
+      mimeType: 'image/png',
+      dataUrl: `data:image/png;base64,${DEMO_PNG_BASE64}`
+    }
+  })
+
+  ipcMain.handle(IPC.listModels, async () => agentHost.listModels())
+
+  ipcMain.handle(IPC.setModel, async (_event, provider: string, modelId: string) => {
+    await agentHost.setModel(provider, modelId)
+  })
+
+  ipcMain.handle(IPC.setThinkingLevel, async (_event, level: string) => {
+    await agentHost.setThinkingLevel(level)
+  })
+
+  ipcMain.handle(IPC.pickImages, async (): Promise<ImageAttachment[]> => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: 'Attach images',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'] }]
+    })
+    if (result.canceled) return []
+
+    const attachments: ImageAttachment[] = []
+    for (const filePath of result.filePaths) {
+      const attachment = await readImageFile(filePath)
+      if (attachment) attachments.push(attachment)
+    }
+    return attachments
+  })
+
+  ipcMain.handle(IPC.readClipboardImage, async (): Promise<ImageAttachment | null> => {
+    try {
+      const items = await clipboard.read()
+      for (const item of items) {
+        const type = item.types.find((value) => value.startsWith('image/'))
+        if (!type) continue
+        const payload = await item.getType(type)
+        const blob = typeof payload === 'string' ? null : (payload as Blob)
+        if (!blob) continue
+        const buffer = Buffer.from(await blob.arrayBuffer())
+        return {
+          id: `clipboard-${Date.now()}`,
+          name: `clipboard.${type.split('/')[1] ?? 'png'}`,
+          mimeType: type,
+          dataUrl: `data:${type};base64,${buffer.toString('base64')}`
+        }
+      }
+    } catch {
+      // clipboard access can be denied by the OS
+    }
+    return null
+  })
+}
+
+app.whenReady().then(async () => {
+  registerIpc()
+  createWindow()
+
+  // The agent runs inside the folder the app was started from.
+  await agentHost.start(workspace)
+
+  // Optional headless smoke check: HR_SMOKE_PROMPT="..." sends a prompt on startup.
+  const smokePrompt = process.env.HR_SMOKE_PROMPT
+  if (smokePrompt) {
+    setTimeout(() => void agentHost.prompt(smokePrompt), 500)
+  }
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', async () => {
+  await agentHost.stop()
+})
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp'
+}
+
+/** A 64x64 solid red PNG used by the demo attachment helper. */
+const DEMO_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwMqpfz0TMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj13zk8EPp8weQAAAAABJRU5ErkJggg=='
+
+/** Read an image file from disk into a data URL attachment. */
+async function readImageFile(filePath: string): Promise<ImageAttachment | null> {
+  try {
+    const buffer = await fs.readFile(filePath)
+    const mimeType = MIME_BY_EXTENSION[path.extname(filePath).toLowerCase()] ?? 'image/png'
+    return {
+      id: `${Date.now()}-${path.basename(filePath)}`,
+      name: path.basename(filePath),
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${buffer.toString('base64')}`
+    }
+  } catch {
+    return null
+  }
+}
