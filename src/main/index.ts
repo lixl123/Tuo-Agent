@@ -18,6 +18,11 @@ const rendererUrl = process.env.ELECTRON_RENDERER_URL
 // Electron at the generated PNG so the window/taskbar shows the app logo.
 const devIcon = path.join(currentDir, '../../build/icon.png')
 
+// Electron's own name ("Electron") leaks into the dock, the app menu and the
+// window title when running from source. Override it early so the UI shows the
+// real product name in dev as well.
+app.setName('Tuo Agent')
+
 // The app owns its own config directory so user-added models never rewrite
 // the user's `~/.pi/agent` configuration.
 const agentHost = new AgentHost({ configDir: () => app.getPath('userData') })
@@ -194,6 +199,13 @@ function registerIpc(): void {
 app.whenReady().then(async () => {
   // Windows groups the window under our own taskbar entry (with the app icon).
   app.setAppUserModelId('com.tuoagent.desktop')
+  // macOS uses the dock icon for the running app; in dev it still shows the
+  // default Electron icon unless we replace it explicitly.
+  // (nativeImage cannot read .icns, so the PNG is used here; the bundle patch
+  // in scripts/patch-dev-bundle.mjs installs the high-resolution .icns.)
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    app.dock?.setIcon(devIcon)
+  }
   registerIpc()
   createWindow()
 

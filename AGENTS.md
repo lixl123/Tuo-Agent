@@ -27,6 +27,8 @@ npm run typecheck        # tsc -p tsconfig.node.json && tsc -p tsconfig.web.json
 npm run package:win      # electron-builder → release/*.exe
 npm run smoke            # headless pi SDK smoke test
 npm run verify:features  # model list/switch/thinking + image attachment, real pi call
+npm run icons            # regenerate build/icon.{png,ico,icns} + renderer logo assets
+npm run icons:patch-dev  # re-apply name/icon to the local Electron.app (macOS)
 ```
 
 **Install caveat (this machine):** npm's allow-scripts policy skips install scripts, so Electron's
@@ -35,6 +37,20 @@ binary is not downloaded. After `npm install`, run:
 ```bash
 node node_modules/electron/install.js
 ```
+
+### App name & icon
+
+The Dock label and Dock icon come from the **bundle**, not from the Electron API, so on macOS the
+local `node_modules/electron/dist/Electron.app` is patched before dev start:
+
+- `scripts/patch-dev-bundle.mjs` (run by `npm run dev`) rewrites `CFBundleName` /
+  `CFBundleDisplayName` to `Tuo Agent`, replaces `Resources/electron.icns` with `build/icon.icns`
+  and re-signs the bundle ad-hoc. Re-run it after `npm run icons` or a fresh `npm install`.
+- `src/main/index.ts` additionally calls `app.setName('Tuo Agent')` and
+  `app.dock.setIcon(build/icon.png)` so the app menu, window title and Dock icon are right even
+  when the bundle was not patched.
+- `electron-builder.yml` carries `productName: Tuo Agent`, `mac.icon: build/icon.icns` and
+  `win.icon: build/icon.ico` for packaged builds.
 
 ## Architecture
 

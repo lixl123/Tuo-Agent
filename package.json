@@ -1,5 +1,6 @@
 {
   "name": "tuo-agent",
+  "productName": "Tuo Agent",
   "version": "0.1.0",
   "description": "Tuo Agent — a desktop agent app built on the pi coding agent SDK",
   "private": false,
@@ -7,12 +8,13 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "node scripts/patch-dev-bundle.mjs && electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "smoke": "node scripts/smoke-test.mjs",
     "icons": "node scripts/make-icons.mjs",
+    "icons:patch-dev": "node scripts/patch-dev-bundle.mjs",
     "verify:features": "node scripts/verify-features.mjs",
     "package:win": "npm run build && electron-builder --win --config electron-builder.yml"
   },

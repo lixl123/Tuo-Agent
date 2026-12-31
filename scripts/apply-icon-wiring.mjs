@@ -28,7 +28,12 @@ patch('electron-builder.yml', [
     'directories:\n  output: release\n  buildResources: build',
     'directories:\n  output: release\n  buildResources: build\nicon: build/icon.ico'
   ],
-  ['win:\n  target:', 'win:\n  icon: build/icon.ico\n  target:']
+  ['win:\n  target:', 'win:\n  icon: build/icon.ico\n  target:'],
+  [
+    'win:\n  icon: build/icon.ico',
+    'mac:\n  icon: build/icon.icns\n  category: public.app-category.developer-tools\n' +
+      '  target:\n    - target: dmg\n      arch: [arm64]\nwin:\n  icon: build/icon.ico'
+  ]
 ])
 
 patch('src/main/index.ts', [
@@ -37,14 +42,26 @@ patch('src/main/index.ts', [
     "const rendererUrl = process.env.ELECTRON_RENDERER_URL\n\n" +
       '// In a packaged build the icon is embedded in the executable; in dev we point\n' +
       '// Electron at the generated PNG so the window/taskbar shows the app logo.\n' +
-      "const devIcon = path.join(currentDir, '../../build/icon.png')"
+      "const devIcon = path.join(currentDir, '../../build/icon.png')\n\n" +
+      '// Electron\'s own name ("Electron") leaks into the dock, the app menu and the\n' +
+      '// window title when running from source. Override it early so the UI shows the\n' +
+      '// real product name in dev as well.\n' +
+      "app.setName('Tuo Agent')"
   ],
   ["    title: 'Tuo Agent',", "    title: 'Tuo Agent',\n    icon: app.isPackaged ? undefined : devIcon,"],
   [
     'app.whenReady().then(async () => {\n  registerIpc()',
     'app.whenReady().then(async () => {\n' +
       '  // Windows groups the window under our own taskbar entry (with the app icon).\n' +
-      "  app.setAppUserModelId('com.tuoagent.desktop')\n  registerIpc()"
+      "  app.setAppUserModelId('com.tuoagent.desktop')\n" +
+      '  // macOS uses the dock icon for the running app; in dev it still shows the\n' +
+      '  // default Electron icon unless we replace it explicitly.\n' +
+      '  // (nativeImage cannot read .icns, so the PNG is used here; the bundle patch\n' +
+      '  // in scripts/patch-dev-bundle.mjs installs the high-resolution .icns.)\n' +
+      "  if (process.platform === 'darwin' && !app.isPackaged) {\n" +
+      '    app.dock?.setIcon(devIcon)\n' +
+      '  }\n' +
+      '  registerIpc()'
   ]
 ])
 
@@ -70,5 +87,11 @@ patch('package.json', [
   [
     '"smoke": "node scripts/smoke-test.mjs",',
     '"smoke": "node scripts/smoke-test.mjs",\n    "icons": "node scripts/make-icons.mjs",'
-  ]
+  ],
+  ['"dev": "electron-vite dev"', '"dev": "node scripts/patch-dev-bundle.mjs && electron-vite dev"'],
+  [
+    '"icons": "node scripts/make-icons.mjs",',
+    '"icons": "node scripts/make-icons.mjs",\n    "icons:patch-dev": "node scripts/patch-dev-bundle.mjs",'
+  ],
+  ['"name": "tuo-agent",', '"name": "tuo-agent",\n  "productName": "Tuo Agent",']
 ])

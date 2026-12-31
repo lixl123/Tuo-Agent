@@ -8,6 +8,7 @@
  *   build/logo.svg        vector source of the mark
  *   build/icon.png        512x512 raster (Linux/other + dev window icon)
  *   build/icon.ico        multi-resolution Windows icon
+ *   build/icon.icns       macOS icon set (PNG-encoded entries)
  *   src/renderer/public/logo.svg + logo.png   renderer assets
  */
 import fs from 'node:fs'
@@ -282,6 +283,30 @@ function encodeDib(size, rgba) {
   return dib
 }
 
+/* ------------------------------------------------------------------ *
+ * ICNS container (macOS)
+ * ------------------------------------------------------------------ */
+
+/**
+ * Encode PNG-based icon entries into an Apple `.icns` container.
+ * @param {{type: string, size: number}[]} entries icon type + pixel size
+ */
+function buildIcns(entries) {
+  const chunks = entries.map((entry) => {
+    const data = encodePng(entry.size, entry.size, renderMark(entry.size, entry.size <= 64 ? 8 : 4))
+    const header = Buffer.alloc(8)
+    header.write(entry.type, 0, 4, 'latin1')
+    header.writeUInt32BE(data.length + 8, 4)
+    return Buffer.concat([header, data])
+  })
+
+  const body = Buffer.concat(chunks)
+  const header = Buffer.alloc(8)
+  header.write('icns', 0, 4, 'latin1')
+  header.writeUInt32BE(body.length + 8, 4)
+  return Buffer.concat([header, body])
+}
+
 function buildIco(entries) {
   const header = Buffer.alloc(6)
   header.writeUInt16LE(0, 0)
@@ -353,6 +378,19 @@ const icoEntries = icoSizes.map((size) => ({
 }))
 fs.writeFileSync(path.join(buildDir, 'icon.ico'), buildIco(icoEntries))
 
+// macOS icon set: 16/32/64/128/256/512/1024 plus the @2x variants.
+const icnsEntries = [
+  { type: 'ic11', size: 32 },
+  { type: 'ic12', size: 64 },
+  { type: 'ic13', size: 256 },
+  { type: 'ic14', size: 512 },
+  { type: 'ic07', size: 128 },
+  { type: 'ic08', size: 256 },
+  { type: 'ic09', size: 512 },
+  { type: 'ic10', size: 1024 }
+]
+fs.writeFileSync(path.join(buildDir, 'icon.icns'), buildIcns(icnsEntries))
+
 console.log(
-  `icons written: build/icon.ico (${icoSizes.join(', ')}), build/icon.png (512), src/renderer/public/logo.{svg,png}`
+  `icons written: build/icon.ico (${icoSizes.join(', ')}), build/icon.icns, build/icon.png (512), src/renderer/public/logo.{svg,png}`
 )

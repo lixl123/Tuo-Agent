@@ -11,6 +11,12 @@ asarUnpack:
   # wasm/native helpers used by the pi SDK for image conversion
   - '**/node_modules/@silvia-odwyer/photon-node/**'
 npmRebuild: false
+mac:
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: [arm64]
 win:
   icon: build/icon.ico
   target:
