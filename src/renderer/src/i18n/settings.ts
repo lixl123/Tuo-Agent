@@ -29,22 +29,16 @@ const en = {
   'appearance.language.title': 'Language',
   'appearance.language.description': 'Language used for the interface.',
 
-  'model.title': 'Model',
-  'model.description': 'Models come from your local pi configuration.',
-  'model.search': 'Search models',
-  'model.clearSearch': 'Clear search',
-  'model.loading': 'Loading models…',
-  'model.error': 'Could not load the model list.',
-  'model.retry': 'Retry',
-  'model.empty': 'No models available.',
-  'model.noMatches': 'No models match “{query}”.',
   'model.active': 'Active',
   'model.thinking': 'Thinking',
-  'model.custom': 'Added by you',
   'model.context': '{size} context',
   'model.count': '{count} models',
   'model.applying': 'Applying…',
   'model.applyFailed': 'Could not switch the model.',
+  'model.use': 'Use {name}',
+  'model.fallback': 'No model could be selected automatically. Add one of your own below.',
+  'model.fallbackDetail': 'Details: {message}',
+  'model.fromPi': 'The active model comes from the local pi configuration and cannot be changed here.',
 
   'thinking.title': 'Thinking level',
   'thinking.description': 'How much the model reasons before answering.',
@@ -87,7 +81,14 @@ const en = {
   'form.submit': 'Add',
   'form.modelIdRequired': 'Enter a model id.',
   'form.apiKeyRequired': 'Enter an API key.',
-  'form.failed': 'Could not add the model.'
+  'form.failed': 'Could not add the model.',
+  'form.fetchModels': 'Fetch model list',
+  'form.fetchingModels': 'Fetching…',
+  'form.fetchModelsHint': 'Ask the provider which models it offers.',
+  'form.fetchModelsNeedsKey': 'Enter an API key first.',
+  'form.fetchModelsFailed': 'Could not fetch the model list: {reason}',
+  'form.fetchModelsEmpty': 'The provider returned no models. Enter the model id by hand.',
+  'form.modelsFetched': 'Choose a model'
 } as const
 
 export type SettingsKey = keyof typeof en
@@ -117,22 +118,16 @@ const zh: Record<SettingsKey, string> = {
   'appearance.language.title': '语言',
   'appearance.language.description': '界面显示使用的语言。',
 
-  'model.title': '模型',
-  'model.description': '模型列表来自本机的 pi 配置。',
-  'model.search': '搜索模型',
-  'model.clearSearch': '清除搜索',
-  'model.loading': '正在加载模型…',
-  'model.error': '无法加载模型列表。',
-  'model.retry': '重试',
-  'model.empty': '没有可用模型。',
-  'model.noMatches': '没有匹配 “{query}” 的模型。',
   'model.active': '当前',
   'model.thinking': '思考',
-  'model.custom': '自定义',
   'model.context': '{size} 上下文',
   'model.count': '{count} 个模型',
   'model.applying': '应用中…',
   'model.applyFailed': '无法切换模型。',
+  'model.use': '使用 {name}',
+  'model.fallback': '未能自动选择模型，请在下方添加一个你自己的模型。',
+  'model.fallbackDetail': '详细信息：{message}',
+  'model.fromPi': '当前模型来自本机的 pi 配置，无法在此切换。',
 
   'thinking.title': '思考等级',
   'thinking.description': '模型在回答前进行多少推理。',
@@ -175,7 +170,14 @@ const zh: Record<SettingsKey, string> = {
   'form.submit': '添加',
   'form.modelIdRequired': '请填写模型 ID。',
   'form.apiKeyRequired': '请填写 API 密钥。',
-  'form.failed': '无法添加模型。'
+  'form.failed': '无法添加模型。',
+  'form.fetchModels': '获取模型列表',
+  'form.fetchingModels': '获取中…',
+  'form.fetchModelsHint': '向服务商询问它支持的模型。',
+  'form.fetchModelsNeedsKey': '请先填写 API 密钥。',
+  'form.fetchModelsFailed': '无法获取模型列表：{reason}',
+  'form.fetchModelsEmpty': '该服务商没有返回模型，请手动填写模型 ID。',
+  'form.modelsFetched': '选择模型'
 }
 
 export const settingsStrings: Namespace = { en, zh }

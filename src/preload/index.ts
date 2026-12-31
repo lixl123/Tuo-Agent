@@ -6,8 +6,10 @@ import {
   type AgentUiEvent,
   type CustomProvider,
   type ImageAttachment,
+  type ListProviderModelsRequest,
   type ModelOption,
-  type PromptRequest
+  type PromptRequest,
+  type ProviderModelInfo
 } from '../shared/protocol.js'
 
 const bridge = {
@@ -37,6 +39,9 @@ const bridge = {
   },
   listCustomProviders(): Promise<CustomProvider[]> {
     return ipcRenderer.invoke(IPC.listCustomProviders)
+  },
+  listProviderModels(request: ListProviderModelsRequest): Promise<ProviderModelInfo[]> {
+    return ipcRenderer.invoke(IPC.listProviderModels, request)
   },
   addCustomModel(request: AddCustomModelRequest): Promise<CustomProvider[]> {
     return ipcRenderer.invoke(IPC.addCustomModel, request)

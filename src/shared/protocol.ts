@@ -36,6 +36,11 @@ export interface AgentState {
   cwd: string
   ready: boolean
   error: string | null
+  /**
+   * Message from pi when it could not pick a model on its own. Not fatal: the
+   * window stays usable so the user can add a model in the settings.
+   */
+  modelFallback?: string | null
 }
 
 /** What should happen to a prompt sent while the agent is busy. */
@@ -113,12 +118,27 @@ export const CUSTOM_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     providerId: 'tuo-kimi',
     baseUrl: 'https://api.moonshot.cn/v1',
     api: 'openai-completions',
-    defaultModelId: 'kimi-k2-turbo-preview',
-    defaultModelName: 'Kimi K2 Turbo',
-    defaultContextWindow: 256000,
-    defaultMaxTokens: 16384,
-    defaultReasoning: false,
-    defaultImage: false
+    defaultModelId: 'kimi-k2.6',
+    defaultModelName: 'Kimi K2.6',
+    defaultContextWindow: 262144,
+    defaultMaxTokens: 32768,
+    defaultReasoning: true,
+    defaultImage: true
+  },
+  {
+    // Kimi Code is a separate service with its own endpoint; it is not the
+    // Moonshot chat API and needs its own API key.
+    id: 'kimi-code',
+    name: 'Kimi Code',
+    providerId: 'tuo-kimi-code',
+    baseUrl: 'https://api.kimi.com/coding/v1',
+    api: 'openai-completions',
+    defaultModelId: 'kimi-for-coding',
+    defaultModelName: 'Kimi For Coding',
+    defaultContextWindow: 1048576,
+    defaultMaxTokens: 32768,
+    defaultReasoning: true,
+    defaultImage: true
   }
 ]
 
@@ -169,6 +189,30 @@ export interface AddCustomModelRequest {
   }
 }
 
+/**
+ * A model a provider offers over its OpenAI-compatible model list endpoint.
+ */
+export interface ProviderModelInfo {
+  /** Model id, sent to the provider as `model`. */
+  id: string
+  /** Display name, when the provider reports one. */
+  name?: string
+}
+
+/**
+ * Ask a provider which models it offers. The API key never crosses to the
+ * renderer: it either travels with this request (the key the user just typed)
+ * or is read from the app's own store in the main process.
+ */
+export interface ListProviderModelsRequest {
+  /** Preset the provider belongs to. */
+  preset: string
+  /** Endpoint to query; defaults to the preset's endpoint. */
+  baseUrl?: string
+  /** API key the user just typed; falls back to the stored key. */
+  apiKey?: string
+}
+
 export interface PromptRequest {
   text: string
   behavior?: QueueBehavior
@@ -185,6 +229,7 @@ export const IPC = {
   setModel: 'settings:set-model',
   setThinkingLevel: 'settings:set-thinking-level',
   listCustomProviders: 'settings:list-custom-providers',
+  listProviderModels: 'settings:list-provider-models',
   addCustomModel: 'settings:add-custom-model',
   removeCustomModel: 'settings:remove-custom-model',
   pickImages: 'settings:pick-images',
@@ -204,6 +249,8 @@ export interface AgentBridge {
   setThinkingLevel(level: string): Promise<void>
   /** Providers the user added themselves. */
   listCustomProviders(): Promise<CustomProvider[]>
+  /** Ask a provider which models it offers. */
+  listProviderModels(request: ListProviderModelsRequest): Promise<ProviderModelInfo[]>
   /** Add a model to (or create) a provider. */
   addCustomModel(request: AddCustomModelRequest): Promise<CustomProvider[]>
   /** Remove a model from a user-added provider. */

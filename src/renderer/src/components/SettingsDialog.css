@@ -331,67 +331,6 @@
   color: var(--ds-label-tertiary);
 }
 
-/* --- search -------------------------------------------------------- */
-
-.settings-search {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  margin: 0 16px 10px;
-  padding: 0 8px 0 10px;
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-bg-input);
-  border: 0.5px solid var(--ds-border-l2);
-  transition: border-color var(--ds-duration-fast) var(--ds-ease);
-}
-
-.settings-search:focus-within {
-  border-color: var(--ds-brand);
-}
-
-.settings-search-icon {
-  flex: none;
-  color: var(--ds-label-caption);
-}
-
-.settings-search-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--ds-label-primary);
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.settings-search-input::placeholder {
-  color: var(--ds-label-caption);
-}
-
-.settings-search-clear {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ds-radius-sm);
-  background: transparent;
-  color: var(--ds-label-caption);
-  cursor: pointer;
-}
-
-.settings-search-clear:hover {
-  background: var(--ds-bg-layer-2);
-  color: var(--ds-label-primary);
-}
-
 /* --- states -------------------------------------------------------- */
 
 .settings-state {
@@ -449,60 +388,6 @@
   to {
     transform: rotate(360deg);
   }
-}
-
-/* --- model list ---------------------------------------------------- */
-
-.settings-models {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0 8px 12px;
-}
-
-.settings-model-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.settings-model-group-title {
-  padding: 0 8px 4px;
-  color: var(--ds-label-caption);
-  font-size: 11px;
-  letter-spacing: 0.4px;
-}
-
-.settings-model {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0.5px solid transparent;
-  border-radius: var(--ds-radius-md);
-  background: transparent;
-  color: var(--ds-label-secondary);
-  cursor: pointer;
-  text-align: left;
-  font-size: 13px;
-  transition: background var(--ds-duration-fast) var(--ds-ease), border-color var(--ds-duration-fast) var(--ds-ease);
-}
-
-.settings-model:hover {
-  background: var(--ds-bg-layer-2);
-  color: var(--ds-label-primary);
-}
-
-.settings-model.active {
-  background: var(--ds-brand-soft);
-  border-color: var(--ds-brand-soft);
-  color: var(--ds-label-primary);
-}
-
-.settings-model:disabled {
-  cursor: default;
-  opacity: 0.6;
 }
 
 .settings-model-main {
@@ -863,4 +748,64 @@
   justify-content: flex-end;
   gap: 8px;
   margin-top: 2px;
+}
+
+/* --- user model picker ------------------------------------------- */
+
+.settings-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-model-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 8px;
+  border: 0.5px solid transparent;
+  border-radius: var(--ds-radius-md);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background var(--ds-duration-fast) var(--ds-ease), border-color var(--ds-duration-fast) var(--ds-ease);
+}
+
+.settings-model-pick:hover:not(:disabled) {
+  background: var(--ds-bg-layer-2);
+}
+
+.settings-model-pick.active {
+  background: var(--ds-brand-soft);
+  border-color: var(--ds-brand-soft);
+}
+
+.settings-model-pick:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.settings-state.warning {
+  border-color: rgba(242, 176, 90, 0.32);
+  color: var(--ds-label-secondary);
+}
+
+.settings-note-pad {
+  margin: 0 16px 12px;
+}
+
+/* --- provider model list ------------------------------------------ */
+
+.settings-fetch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-inline-error-flat {
+  margin: 8px 0 0;
 }

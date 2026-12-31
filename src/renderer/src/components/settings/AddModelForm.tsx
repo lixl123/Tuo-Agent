@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNamespace } from '../../i18n/index.js'
 import { settingsStrings } from '../../i18n/settings.js'
-import { CUSTOM_PROVIDER_PRESETS, type AddCustomModelRequest, type CustomProvider } from '../../../../shared/protocol.js'
+import {
+  CUSTOM_PROVIDER_PRESETS,
+  type AddCustomModelRequest,
+  type CustomProvider,
+  type ProviderModelInfo
+} from '../../../../shared/protocol.js'
 
 interface AddModelFormProps {
   /** Providers already added, so the form knows whether a key is stored. */
@@ -32,6 +37,12 @@ export function AddModelForm(props: AddModelFormProps): React.JSX.Element {
   const [reasoning, setReasoning] = useState(preset.defaultReasoning)
   const [image, setImage] = useState(preset.defaultImage)
   const [localError, setLocalError] = useState<string | null>(null)
+
+  /** Models the provider offers, fetched over its API. */
+  const [availableModels, setAvailableModels] = useState<ProviderModelInfo[]>([])
+  const [fetching, setFetching] = useState(false)
+  const [fetchError, setFetchError] = useState<string | null>(null)
+
   const rootRef = useRef<HTMLDivElement | null>(null)
 
   // The form opens below the fold of the settings pane; bring it into view.
@@ -48,10 +59,46 @@ export function AddModelForm(props: AddModelFormProps): React.JSX.Element {
     setReasoning(preset.defaultReasoning)
     setImage(preset.defaultImage)
     setLocalError(null)
+    setAvailableModels([])
+    setFetchError(null)
   }, [preset])
 
   const existing = providers.find((provider) => provider.id === preset.providerId)
   const keyRequired = !existing?.hasApiKey
+  // The provider can be asked for its models with a key the user just typed
+  // or with the key that is already stored for it.
+  const canFetch = apiKey.trim().length > 0 || Boolean(existing?.hasApiKey)
+
+  /** Ask the provider which models it offers; the main process does the call. */
+  const fetchModels = async (): Promise<void> => {
+    setFetching(true)
+    setFetchError(null)
+    try {
+      const list = await window.agent.listProviderModels({
+        preset: preset.id,
+        baseUrl: baseUrl.trim() || undefined,
+        apiKey: apiKey.trim() || undefined
+      })
+      setAvailableModels(list)
+      if (list.length === 0) {
+        setFetchError(t('form.fetchModelsEmpty'))
+      }
+    } catch (fetchFailure) {
+      setAvailableModels([])
+      const reason = fetchFailure instanceof Error ? fetchFailure.message : String(fetchFailure)
+      setFetchError(t('form.fetchModelsFailed', { reason }))
+    } finally {
+      setFetching(false)
+    }
+  }
+
+  /** Fill the id and the display name from the fetched list. */
+  const pickModel = (id: string): void => {
+    const model = availableModels.find((entry) => entry.id === id)
+    if (!model) return
+    setModelId(model.id)
+    setModelName(model.name ?? model.id)
+  }
 
   const submit = (): void => {
     if (!modelId.trim()) {
@@ -126,7 +173,11 @@ export function AddModelForm(props: AddModelFormProps): React.JSX.Element {
           placeholder={t('form.apiKeyPlaceholder')}
           autoComplete="off"
           spellCheck={false}
-          onChange={(event) => setApiKey(event.target.value)}
+          onChange={(event) => {
+            setApiKey(event.target.value)
+            setAvailableModels([])
+            setFetchError(null)
+          }}
         />
         <span className="settings-field-hint">{t('form.apiKeyHint')}</span>
       </div>
@@ -141,8 +192,57 @@ export function AddModelForm(props: AddModelFormProps): React.JSX.Element {
           type="text"
           value={baseUrl}
           spellCheck={false}
-          onChange={(event) => setBaseUrl(event.target.value)}
+          onChange={(event) => {
+            setBaseUrl(event.target.value)
+            setAvailableModels([])
+            setFetchError(null)
+          }}
         />
+      </div>
+
+      {/* Fetch the models this provider offers. The API key stays in the main
+          process; the renderer only receives the model ids. */}
+      <div className="settings-field">
+        <div className="settings-fetch-row">
+          <button
+            type="button"
+            className="settings-button small"
+            onClick={() => void fetchModels()}
+            disabled={fetching || !canFetch}
+            title={canFetch ? t('form.fetchModelsHint') : t('form.fetchModelsNeedsKey')}
+          >
+            {fetching ? t('form.fetchingModels') : t('form.fetchModels')}
+          </button>
+          {availableModels.length > 0 ? (
+            <div className="settings-select-wrap">
+              <select
+                className="settings-select"
+                value=""
+                aria-label={t('form.modelsFetched')}
+                onChange={(event) => pickModel(event.target.value)}
+              >
+                <option value="">{t('form.modelsFetched')}</option>
+                {availableModels.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.name && model.name !== model.id ? `${model.name} · ${model.id}` : model.id}
+                  </option>
+                ))}
+              </select>
+              <svg className="settings-select-chevron" width="10" height="10" viewBox="0 0 16 16" aria-hidden>
+                <path
+                  d="M4 6.5 8 10.5 12 6.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+          ) : null}
+        </div>
+        {!canFetch ? <span className="settings-field-hint">{t('form.fetchModelsNeedsKey')}</span> : null}
+        {fetchError ? <p className="settings-inline-error settings-inline-error-flat">{fetchError}</p> : null}
       </div>
 
       <div className="settings-field-row">
@@ -211,7 +311,7 @@ export function AddModelForm(props: AddModelFormProps): React.JSX.Element {
         <span className="settings-switch-label">{t('form.image')}</span>
       </label>
 
-      {localError || error ? <p className="settings-inline-error">{localError ?? error}</p> : null}
+      {localError || error ? <p className="settings-inline-error settings-inline-error-flat">{localError ?? error}</p> : null}
 
       <div className="settings-form-actions">
         <button type="button" className="settings-button" onClick={onCancel} disabled={saving}>

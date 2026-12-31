@@ -8,6 +8,7 @@ import {
   type AddCustomModelRequest,
   type AgentUiEvent,
   type ImageAttachment,
+  type ListProviderModelsRequest,
   type PromptRequest
 } from '../shared/protocol.js'
 
@@ -143,6 +144,18 @@ function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.listCustomProviders, async () => agentHost.listCustomProviders())
+
+  // The renderer may not talk to the network, so the "add model" form asks
+  // the main process to fetch the provider's model list. The API key travels
+  // with the request (or is read from the app's own store) and never comes
+  // back to the renderer.
+  ipcMain.handle(IPC.listProviderModels, async (_event, request: ListProviderModelsRequest) => {
+    try {
+      return await agentHost.listProviderModels(request)
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error))
+    }
+  })
 
   ipcMain.handle(IPC.addCustomModel, async (_event, request: AddCustomModelRequest) => {
     try {
