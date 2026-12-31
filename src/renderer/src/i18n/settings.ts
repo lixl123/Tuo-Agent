@@ -1,13 +1,33 @@
 import type { Namespace } from './index.js'
 
 /**
- * Feature namespace for the settings dialog (model picker + thinking level).
+ * Feature namespace for the settings dialog (navigation, appearance, models).
  * `en` is the source of truth: `zh` must cover exactly the same keys.
  */
 const en = {
   'title': 'Settings',
-  'subtitle': 'Choose the model and thinking level for this workspace.',
   'close': 'Close settings',
+
+  'nav.title': 'Settings',
+  'nav.general': 'General',
+  'nav.appearance': 'Appearance',
+  'nav.agent': 'Agent',
+
+  'general.title': 'General',
+  'general.group': 'General',
+  'general.description': 'Workspace-wide preferences live here.',
+  'general.empty': 'Nothing to configure yet.',
+
+  'appearance.title': 'Appearance',
+  'appearance.group': 'Theme and language',
+  'appearance.description': 'Theme and language of the interface.',
+  'appearance.theme.title': 'Theme',
+  'appearance.theme.description': 'Follow the system, or pick a fixed theme.',
+  'appearance.theme.system': 'Follow system',
+  'appearance.theme.light': 'Light',
+  'appearance.theme.dark': 'Dark',
+  'appearance.language.title': 'Language',
+  'appearance.language.description': 'Language used for the interface.',
 
   'model.title': 'Model',
   'model.description': 'Models come from your local pi configuration.',
@@ -20,6 +40,7 @@ const en = {
   'model.noMatches': 'No models match “{query}”.',
   'model.active': 'Active',
   'model.thinking': 'Thinking',
+  'model.custom': 'Added by you',
   'model.context': '{size} context',
   'model.count': '{count} models',
   'model.applying': 'Applying…',
@@ -36,15 +57,65 @@ const en = {
   'level.medium': 'Medium',
   'level.high': 'High',
   'level.xhigh': 'Extra high',
-  'level.max': 'Max'
+  'level.max': 'Max',
+
+  'custom.title': 'My models',
+  'custom.description': 'Models you added yourself. They are stored by this app only.',
+  'custom.empty': 'You have not added any model yet.',
+  'custom.add': 'Add model',
+  'custom.cancel': 'Cancel',
+  'custom.save': 'Save',
+  'custom.saving': 'Saving…',
+  'custom.remove': 'Remove',
+  'custom.removeTitle': 'Remove {name}?',
+  'custom.hasKey': 'API key saved',
+  'custom.noKey': 'No API key',
+  'custom.providerLabel': 'Provider',
+
+  'form.title': 'Add a model',
+  'form.description': 'Pick a provider, paste your API key and name the model.',
+  'form.provider': 'Provider',
+  'form.apiKey': 'API key',
+  'form.apiKeyPlaceholder': 'Paste your API key',
+  'form.apiKeyHint': 'Stored on this machine only, in the app config file.',
+  'form.baseUrl': 'Endpoint',
+  'form.modelId': 'Model id',
+  'form.modelName': 'Display name',
+  'form.contextWindow': 'Context window',
+  'form.reasoning': 'Supports thinking levels',
+  'form.image': 'Accepts image input',
+  'form.submit': 'Add',
+  'form.modelIdRequired': 'Enter a model id.',
+  'form.apiKeyRequired': 'Enter an API key.',
+  'form.failed': 'Could not add the model.'
 } as const
 
 export type SettingsKey = keyof typeof en
 
 const zh: Record<SettingsKey, string> = {
   'title': '设置',
-  'subtitle': '为当前工作目录选择模型与思考等级。',
   'close': '关闭设置',
+
+  'nav.title': '设置',
+  'nav.general': '通用',
+  'nav.appearance': '外观',
+  'nav.agent': '智能体',
+
+  'general.title': '通用',
+  'general.group': '常规',
+  'general.description': '与工作区相关的偏好设置。',
+  'general.empty': '暂无设置项。',
+
+  'appearance.title': '外观',
+  'appearance.group': '主题与语言',
+  'appearance.description': '界面的主题与语言。',
+  'appearance.theme.title': '主题',
+  'appearance.theme.description': '跟随系统，或指定固定主题。',
+  'appearance.theme.system': '跟随系统',
+  'appearance.theme.light': '浅色',
+  'appearance.theme.dark': '深色',
+  'appearance.language.title': '语言',
+  'appearance.language.description': '界面显示使用的语言。',
 
   'model.title': '模型',
   'model.description': '模型列表来自本机的 pi 配置。',
@@ -57,6 +128,7 @@ const zh: Record<SettingsKey, string> = {
   'model.noMatches': '没有匹配 “{query}” 的模型。',
   'model.active': '当前',
   'model.thinking': '思考',
+  'model.custom': '自定义',
   'model.context': '{size} 上下文',
   'model.count': '{count} 个模型',
   'model.applying': '应用中…',
@@ -73,7 +145,37 @@ const zh: Record<SettingsKey, string> = {
   'level.medium': '中',
   'level.high': '高',
   'level.xhigh': '很高',
-  'level.max': '最高'
+  'level.max': '最高',
+
+  'custom.title': '我的模型',
+  'custom.description': '你自己添加的模型，仅保存在本应用中。',
+  'custom.empty': '还没有添加任何模型。',
+  'custom.add': '添加模型',
+  'custom.cancel': '取消',
+  'custom.save': '保存',
+  'custom.saving': '保存中…',
+  'custom.remove': '删除',
+  'custom.removeTitle': '确定删除 {name}？',
+  'custom.hasKey': '已保存密钥',
+  'custom.noKey': '未设置密钥',
+  'custom.providerLabel': '服务商',
+
+  'form.title': '添加模型',
+  'form.description': '选择服务商，填入 API 密钥并为模型命名。',
+  'form.provider': '服务商',
+  'form.apiKey': 'API 密钥',
+  'form.apiKeyPlaceholder': '粘贴你的 API 密钥',
+  'form.apiKeyHint': '仅保存在本机的应用配置文件中。',
+  'form.baseUrl': '接口地址',
+  'form.modelId': '模型 ID',
+  'form.modelName': '显示名称',
+  'form.contextWindow': '上下文长度',
+  'form.reasoning': '支持思考等级',
+  'form.image': '支持图片输入',
+  'form.submit': '添加',
+  'form.modelIdRequired': '请填写模型 ID。',
+  'form.apiKeyRequired': '请填写 API 密钥。',
+  'form.failed': '无法添加模型。'
 }
 
 export const settingsStrings: Namespace = { en, zh }

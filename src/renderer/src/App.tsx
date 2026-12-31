@@ -3,6 +3,7 @@ import type { AgentUiEvent, ImageAttachment, QueueBehavior } from '../../shared/
 import { initialState, reducer, type Entry, type MessageEntry } from './state.js'
 import { useI18n } from './i18n/index.js'
 import { locales, type Locale } from './i18n/translations.js'
+import { useTheme } from './theme.js'
 import { Composer } from './components/Composer.js'
 import { Hero } from './components/Hero.js'
 import { Markdown } from './components/Markdown.js'
@@ -19,12 +20,8 @@ export default function App(): React.JSX.Element {
   const [behavior, setBehavior] = useState<QueueBehavior>('followUp')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+  const { resolved: theme, setPreference: setTheme } = useTheme()
   const scrollRef = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    document.documentElement.dataset.dsTheme = theme
-  }, [theme])
 
   useEffect(() => {
     const unsubscribe = window.agent.onEvent((event: AgentUiEvent) => dispatch(event))
@@ -145,7 +142,7 @@ export default function App(): React.JSX.Element {
             <button
               type="button"
               className="strip-button"
-              onClick={() => setTheme((value) => (value === 'dark' ? 'light' : 'dark'))}
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             >
               {theme === 'dark' ? t('strip.themeLight') : t('strip.themeDark')}
             </button>

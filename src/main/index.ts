@@ -3,7 +3,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentHost } from './agent-host.js'
-import { IPC, type AgentUiEvent, type ImageAttachment, type PromptRequest } from '../shared/protocol.js'
+import {
+  IPC,
+  type AddCustomModelRequest,
+  type AgentUiEvent,
+  type ImageAttachment,
+  type PromptRequest
+} from '../shared/protocol.js'
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
 const rendererUrl = process.env.ELECTRON_RENDERER_URL
@@ -12,7 +18,9 @@ const rendererUrl = process.env.ELECTRON_RENDERER_URL
 // Electron at the generated PNG so the window/taskbar shows the app logo.
 const devIcon = path.join(currentDir, '../../build/icon.png')
 
-const agentHost = new AgentHost()
+// The app owns its own config directory so user-added models never rewrite
+// the user's `~/.pi/agent` configuration.
+const agentHost = new AgentHost({ configDir: () => app.getPath('userData') })
 let mainWindow: BrowserWindow | null = null
 let workspace = process.cwd()
 
@@ -41,18 +49,25 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
+  // HR_LANG=en|zh forces a locale, HR_SEARCH adds query params (deep links).
+  const lang = process.env.HR_LANG
+  const extra = process.env.HR_SEARCH
+  const params = new URLSearchParams()
+  if (lang) params.set('lang', lang)
+  if (extra) {
+    for (const [key, value] of new URLSearchParams(extra)) params.set(key, value)
+  }
+  const search = params.toString()
+
   if (rendererUrl) {
-    void mainWindow.loadURL(rendererUrl)
-  } else {
-    // HR_LANG=en|zh forces a locale, HR_SEARCH adds query params (deep links).
-    const lang = process.env.HR_LANG
-    const extra = process.env.HR_SEARCH
-    const params = new URLSearchParams()
-    if (lang) params.set('lang', lang)
-    if (extra) {
-      for (const [key, value] of new URLSearchParams(extra)) params.set(key, value)
+    // In dev the renderer is served by Vite, so the deep links have to be
+    // merged into the dev server URL instead of a file path.
+    const url = new URL(rendererUrl)
+    if (search) {
+      for (const [key, value] of new URLSearchParams(search)) url.searchParams.set(key, value)
     }
-    const search = params.toString()
+    void mainWindow.loadURL(url.toString())
+  } else {
     void mainWindow.loadFile(path.join(currentDir, '../renderer/index.html'), {
       search: search || undefined
     })
@@ -120,6 +135,20 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.setThinkingLevel, async (_event, level: string) => {
     await agentHost.setThinkingLevel(level)
+  })
+
+  ipcMain.handle(IPC.listCustomProviders, async () => agentHost.listCustomProviders())
+
+  ipcMain.handle(IPC.addCustomModel, async (_event, request: AddCustomModelRequest) => {
+    try {
+      return await agentHost.addCustomModel(request)
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error))
+    }
+  })
+
+  ipcMain.handle(IPC.removeCustomModel, async (_event, providerId: string, modelId: string) => {
+    return agentHost.removeCustomModel(providerId, modelId)
   })
 
   ipcMain.handle(IPC.pickImages, async (): Promise<ImageAttachment[]> => {

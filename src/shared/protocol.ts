@@ -58,6 +58,115 @@ export interface ModelOption {
   /** Whether the model supports thinking levels. */
   thinking: boolean
   contextWindow?: number
+  /** Friendly provider name, shown instead of the raw provider id. */
+  providerLabel?: string
+}
+
+/**
+ * A service the user can add a model for. Presets ship with the app; more can
+ * be added later without changing the wire format.
+ */
+export interface ProviderPreset {
+  /** Stable preset key, e.g. `minimax`. */
+  id: string
+  /** Display name shown in the picker. */
+  name: string
+  /** Provider id registered with pi. Namespaced so it cannot clash with pi's
+   *  built-in providers or with the user's own `~/.pi/agent/models.json`. */
+  providerId: string
+  /** Default endpoint, editable by the user. */
+  baseUrl: string
+  /** pi API adapter for the endpoint. */
+  api: string
+  /** Model id offered by default. */
+  defaultModelId: string
+  /** Display name offered by default. */
+  defaultModelName: string
+  /** Context window offered by default. */
+  defaultContextWindow: number
+  /** Max output tokens offered by default. */
+  defaultMaxTokens: number
+  /** Whether the model reasons before answering. */
+  defaultReasoning: boolean
+  /** Whether the endpoint accepts image input. */
+  defaultImage: boolean
+}
+
+/** Presets the "add model" form offers. */
+export const CUSTOM_PROVIDER_PRESETS: readonly ProviderPreset[] = [
+  {
+    id: 'minimax',
+    name: 'MiniMax',
+    providerId: 'tuo-minimax',
+    baseUrl: 'https://api.minimax.cn/v1',
+    api: 'openai-completions',
+    defaultModelId: 'MiniMax-M2.1',
+    defaultModelName: 'MiniMax-M2.1',
+    defaultContextWindow: 1000000,
+    defaultMaxTokens: 131072,
+    defaultReasoning: true,
+    defaultImage: true
+  },
+  {
+    id: 'kimi',
+    name: 'Kimi',
+    providerId: 'tuo-kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    api: 'openai-completions',
+    defaultModelId: 'kimi-k2-turbo-preview',
+    defaultModelName: 'Kimi K2 Turbo',
+    defaultContextWindow: 256000,
+    defaultMaxTokens: 16384,
+    defaultReasoning: false,
+    defaultImage: false
+  }
+]
+
+/** A model the user added themselves. */
+export interface CustomModel {
+  id: string
+  name: string
+  contextWindow: number
+  maxTokens: number
+  reasoning: boolean
+  /** Whether the endpoint accepts image input. */
+  image: boolean
+}
+
+/**
+ * A provider the user added themselves. The API key never crosses to the
+ * renderer — only whether one is stored.
+ */
+export interface CustomProvider {
+  /** Provider id registered with pi. */
+  id: string
+  /** Preset the provider was created from. */
+  preset: string
+  /** Display name, e.g. `MiniMax`. */
+  name: string
+  baseUrl: string
+  api: string
+  /** Whether an API key is stored for this provider. */
+  hasApiKey: boolean
+  models: CustomModel[]
+}
+
+/** Payload for adding a model to a provider. */
+export interface AddCustomModelRequest {
+  /** Preset the model is added under. */
+  preset: string
+  /** Endpoint to use; defaults to the preset's endpoint. */
+  baseUrl?: string
+  /** API key. Required the first time a provider is created. */
+  apiKey?: string
+  model: {
+    id: string
+    name?: string
+    contextWindow?: number
+    maxTokens?: number
+    reasoning?: boolean
+    image?: boolean
+  }
 }
 
 export interface PromptRequest {
@@ -75,6 +184,9 @@ export const IPC = {
   listModels: 'settings:list-models',
   setModel: 'settings:set-model',
   setThinkingLevel: 'settings:set-thinking-level',
+  listCustomProviders: 'settings:list-custom-providers',
+  addCustomModel: 'settings:add-custom-model',
+  removeCustomModel: 'settings:remove-custom-model',
   pickImages: 'settings:pick-images',
   readClipboardImage: 'settings:read-clipboard-image',
   demoImage: 'settings:demo-image',
@@ -90,6 +202,12 @@ export interface AgentBridge {
   listModels(): Promise<ModelOption[]>
   setModel(provider: string, modelId: string): Promise<void>
   setThinkingLevel(level: string): Promise<void>
+  /** Providers the user added themselves. */
+  listCustomProviders(): Promise<CustomProvider[]>
+  /** Add a model to (or create) a provider. */
+  addCustomModel(request: AddCustomModelRequest): Promise<CustomProvider[]>
+  /** Remove a model from a user-added provider. */
+  removeCustomModel(providerId: string, modelId: string): Promise<CustomProvider[]>
   pickImages(): Promise<ImageAttachment[]>
   readClipboardImage(): Promise<ImageAttachment | null>
   /** Dev helper: a generated image so the attachment UI can be exercised. */

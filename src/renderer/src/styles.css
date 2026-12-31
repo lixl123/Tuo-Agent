@@ -32,6 +32,7 @@
   --ds-neutral-900: rgb(15, 15, 15);
 
   --ds-bluish-00: rgb(255, 255, 255);
+  --ds-bluish-50: rgb(245, 247, 250);
   --ds-bluish-1000: rgb(15, 17, 21);
   --ds-bluish-100: rgb(235, 238, 242);
   --ds-bluish-150: rgb(233, 236, 242);
@@ -87,6 +88,9 @@
   --ds-bg-input: var(--ds-bluish-900);
   --ds-bg-menu: var(--ds-bluish-850);
   --ds-bg-overlay: var(--ds-bluish-700);
+  /* raised surfaces used by the settings dialog */
+  --ds-bg-card: var(--ds-bluish-850);
+  --ds-bg-nav: var(--ds-bluish-950);
 
   --ds-border-l1: rgba(255, 255, 255, 0.06);
   --ds-border-l2: rgba(255, 255, 255, 0.12);
@@ -118,6 +122,9 @@
   --ds-bg-input: var(--ds-bluish-00);
   --ds-bg-menu: var(--ds-bluish-00);
   --ds-bg-overlay: var(--ds-bluish-150);
+  /* raised surfaces used by the settings dialog */
+  --ds-bg-card: var(--ds-bluish-00);
+  --ds-bg-nav: var(--ds-bluish-100);
 
   --ds-border-l1: rgba(0, 0, 0, 0.04);
   --ds-border-l2: rgba(0, 0, 0, 0.1);

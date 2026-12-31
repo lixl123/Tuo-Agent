@@ -47,8 +47,35 @@ src/
   renderer/src/App.tsx   Shell: sidebar + top strip + chat column + composer
   renderer/src/state.ts  Event → UI reducer
   renderer/src/components/  Composer, SettingsDialog, ImageAttachments, ProcessRow, ReasoningRow, …
+  renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Agent
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces + provider
+  renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
 ```
+
+### Settings dialog
+
+Two panes: a category rail on the left (通用 / 外观 / 智能体) and the selected category on the
+right. Each category is its own component under `renderer/src/components/settings/`, and each one
+owns its own state.
+
+- **通用** — placeholder, nothing configurable yet.
+- **外观** — theme (follow system / light / dark) and UI language. Both are shared app state
+  (`useTheme()`, `useI18n()`), so the top strip stays in sync.
+- **智能体** — model picker + thinking level (read from pi) and the models the user added
+  themselves.
+
+### User-added models
+
+`main/custom-providers.ts` stores the providers the user creates in the **app's own** user-data
+directory (`custom-providers.json`, mode 0600) — the user's `~/.pi/agent` config is never
+rewritten. On every session start `AgentHost` re-registers them with
+`modelRuntime.registerProvider()`, so they survive a new session.
+
+Provider ids are namespaced (`tuo-minimax`, `tuo-kimi`) so they cannot clash with pi's built-in
+providers or with the user's `models.json`. The available presets live in
+`CUSTOM_PROVIDER_PRESETS` in `src/shared/protocol.ts`; add new ones there — the add-model form and
+the main process both read from that list. The API key never crosses the IPC boundary: the
+renderer only learns `hasApiKey`.
 
 ### Event flow
 
@@ -92,12 +119,14 @@ src/
 | `HR_SMOKE_PROMPT="..."` | Send a prompt shortly after startup |
 | `HR_LANG=en\|zh` | Force the UI locale |
 | `HR_SEARCH="settings=1&demoImage=1"` | Open the settings dialog / attach a generated demo image |
+| `REMOTE_DEBUGGING_PORT=9222` | Expose the renderer over CDP (inspect / screenshot the UI) |
 
 ## Current state / next steps
 
 Done: pi session embedding, streaming chat, tool-call cards, DSH-styled shell, zh/en i18n,
-model + thinking-level settings, image attachments (pick / paste / drag-drop).
+image attachments (pick / paste / drag-drop), two-pane settings dialog (general / appearance /
+agent), theme + language settings, user-added models (MiniMax, Kimi presets).
 
 Not done yet: session list & switching (`SessionManager` + `AgentSessionRuntime.switchSession/fork`),
-deliverables/diff panel, MCP management UI, packaging size reduction (pi is a heavy dependency —
-consider switching to `pi --mode rpc` as a sidecar for distribution).
+deliverables/diff panel, MCP management UI, more provider presets, packaging size reduction (pi is
+a heavy dependency — consider switching to `pi --mode rpc` as a sidecar for distribution).

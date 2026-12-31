@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC,
+  type AddCustomModelRequest,
   type AgentState,
   type AgentUiEvent,
+  type CustomProvider,
   type ImageAttachment,
   type ModelOption,
   type PromptRequest
@@ -32,6 +34,15 @@ const bridge = {
   },
   setThinkingLevel(level: string): Promise<void> {
     return ipcRenderer.invoke(IPC.setThinkingLevel, level)
+  },
+  listCustomProviders(): Promise<CustomProvider[]> {
+    return ipcRenderer.invoke(IPC.listCustomProviders)
+  },
+  addCustomModel(request: AddCustomModelRequest): Promise<CustomProvider[]> {
+    return ipcRenderer.invoke(IPC.addCustomModel, request)
+  },
+  removeCustomModel(providerId: string, modelId: string): Promise<CustomProvider[]> {
+    return ipcRenderer.invoke(IPC.removeCustomModel, providerId, modelId)
   },
   pickImages(): Promise<ImageAttachment[]> {
     return ipcRenderer.invoke(IPC.pickImages)
