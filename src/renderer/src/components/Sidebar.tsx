@@ -18,7 +18,7 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
     <aside className={`sidebar ${props.collapsed ? 'collapsed' : ''}`}>
       <div className="sidebar-head">
         <div className="sidebar-brand">
-          <span className="sidebar-logo">◆</span>
+          <img className="sidebar-logo" src="/logo.svg" alt="" width={18} height={18} />
           {!props.collapsed ? <span className="sidebar-name">{t('app.name')}</span> : null}
         </div>
         <button

@@ -231,8 +231,10 @@ button {
 }
 
 .sidebar-logo {
-  color: var(--ds-brand);
-  font-size: 14px;
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
 }
 
 .sidebar-name {
