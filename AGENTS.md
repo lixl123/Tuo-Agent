@@ -93,6 +93,11 @@ src/
   Main resolves every relative path with `path.resolve` + `path.relative` *and* `fs.realpath`,
   rejecting absolute paths, `..` traversal and symlinks that escape the project root. Noise
   entries (`.git`, `node_modules`, caches, `.DS_Store`, …) are hidden; subfolders load lazily.
+- Right-clicking a file or folder row opens a themed context menu (renderer-drawn,
+  `files:show-in-folder` / `files:open-with-default` / `files:copy-path`): open the
+  containing folder, open the file with the default app, copy the absolute or the
+  project-relative path. The main process resolves every path with the same
+  `resolveInsideRoot` rules as the listing, so nothing outside the project can be opened.
 
 ### Composer suggestion menus (`/` skills, `@` files)
 
@@ -192,7 +197,8 @@ image attachments (pick / paste / drag-drop), composer `/` skill menu and `@` pr
 mention menu, two-pane settings dialog (general / appearance / agent), theme + language
 settings, user-added models (MiniMax, Kimi presets), multi-project workspace (project overview,
 per-project conversations with per-session hosts, background runs, persisted project/session
-state), right-hand lazily loaded file pane with path validation.
+state), right-hand lazily loaded file pane with path validation, file pane context menu
+(open containing folder, open with default app, copy path).
 
 Not done yet: transcript persistence across app restarts (`SessionManager.inMemory()` is still used),
 forking conversations, deliverables/diff panel, MCP management UI, more provider presets,
