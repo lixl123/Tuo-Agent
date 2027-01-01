@@ -12,19 +12,36 @@
  */
 
 interface ProviderGlyph {
-  /** Brand colour of the tile. */
+  /** Brand colour of the tile — may be a CSS gradient. */
   color: string
   /** Glyph in a 24 × 24 viewBox, drawn in white. */
   path?: string
+  /** Stroked glyph in a 24 × 24 viewBox (used by waveform marks). */
+  strokes?: ReadonlyArray<{ d: string; width: number; color?: string; cap?: 'round' | 'butt' }>
+  /** A dot drawn on top of the glyph (the Kimi mark's blue accent). */
+  dot?: { cx: number; cy: number; r: number; color: string }
   /** Initials used when the provider has no known glyph. */
   initials: string
 }
 
-/** Glyphs are drawn on a 24 × 24 grid, centred. */
-const MINIMAX_MARK =
-  'M3 18.5V5.5h4.1L12 12.6l4.9-7.1H21v13h-3.6v-7.2L12 18.9 6.6 11.3v7.2Z'
-const MOON_MARK =
-  'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18Zm4.2 3.6a7.2 7.2 0 1 0 0 10.8 7.2 7.2 0 1 0 0-10.8Z'
+/**
+ * MiniMax's mark: the brand waveform — a continuous rounded line that runs
+ * down and up through the tile, taken from the official logo of minimax.io.
+ */
+const MINIMAX_WAVEFORM =
+  'M3 11.6 3.6 13.5 5.3 9.4 6.9 9 7.5 17.25 9 17.25 9.75 5.25 11.25 5.25 12.75 18.4 13.5 18.4 14.25 5.25 15 5.25 15.75 15.75 17.25 15.75 18 9 19.5 9 20.25 14.25'
+
+/**
+ * Kimi's mark: a geometric "K" with the brand's blue dot, taken from the
+ * official logo of kimi.com. The stem is a filled bar, the two arms are
+ * strokes.
+ */
+const KIMI_STEM = 'M5.6 6.4h2.1v11.8H5.6z'
+const KIMI_ARMS = [
+  { d: 'M15.8 7.1 7.4 12.4', width: 2.4 },
+  { d: 'M7.4 12.4 16 17.2', width: 2.4 }
+]
+
 const ANTHROPIC_MARK = 'M12 3.2 21 20.8h-4.2L12 10.8 7.2 20.8H3Z'
 const GEMINI_MARK =
   'M12 2.5 13.9 10.1 21.5 12 13.9 13.9 12 21.5 10.1 13.9 2.5 12 10.1 10.1Z'
@@ -34,9 +51,34 @@ const GEMINI_MARK =
  * provider id and the provider label, both lower-cased.
  */
 const KNOWN_PROVIDERS: ReadonlyArray<{ keys: readonly string[]; glyph: ProviderGlyph }> = [
-  { keys: ['minimax'], glyph: { color: '#FF4D3D', path: MINIMAX_MARK, initials: 'M' } },
-  { keys: ['kimi-code', 'kimi code'], glyph: { color: '#2B2B4A', path: MOON_MARK, initials: 'KC' } },
-  { keys: ['kimi', 'moonshot'], glyph: { color: '#141726', path: MOON_MARK, initials: 'K' } },
+  {
+    keys: ['minimax'],
+    glyph: {
+      color: 'linear-gradient(90deg, #E51F78 0%, #FC5B42 100%)',
+      strokes: [{ d: MINIMAX_WAVEFORM, width: 1.4, cap: 'round' }],
+      initials: 'M'
+    }
+  },
+  {
+    keys: ['kimi-code', 'kimi code'],
+    glyph: {
+      color: '#0B0B0F',
+      path: KIMI_STEM,
+      strokes: KIMI_ARMS,
+      dot: { cx: 19, cy: 5.3, r: 1.8, color: '#1783FF' },
+      initials: 'KC'
+    }
+  },
+  {
+    keys: ['kimi', 'moonshot'],
+    glyph: {
+      color: '#0B0B0F',
+      path: KIMI_STEM,
+      strokes: KIMI_ARMS,
+      dot: { cx: 19, cy: 5.3, r: 1.8, color: '#1783FF' },
+      initials: 'K'
+    }
+  },
   { keys: ['anthropic', 'claude'], glyph: { color: '#D97757', path: ANTHROPIC_MARK, initials: 'A' } },
   { keys: ['google', 'gemini'], glyph: { color: '#4285F4', path: GEMINI_MARK, initials: 'G' } },
   { keys: ['openai'], glyph: { color: '#10A37F', initials: 'OA' } },
@@ -114,9 +156,23 @@ export function ProviderLogo(props: ProviderLogoProps): React.JSX.Element {
       aria-hidden="true"
       title={label}
     >
-      {glyph.path ? (
+      {glyph.path || glyph.strokes || glyph.dot ? (
         <svg viewBox="0 0 24 24" width={size} height={size} focusable="false">
-          <path d={glyph.path} fill="#fff" fillRule="evenodd" />
+          {glyph.path ? <path d={glyph.path} fill="#fff" fillRule="evenodd" /> : null}
+          {glyph.strokes?.map((stroke) => (
+            <path
+              key={stroke.d}
+              d={stroke.d}
+              fill="none"
+              stroke={stroke.color ?? '#fff'}
+              strokeWidth={stroke.width}
+              strokeLinecap={stroke.cap ?? 'butt'}
+              strokeLinejoin="round"
+            />
+          ))}
+          {glyph.dot ? (
+            <circle cx={glyph.dot.cx} cy={glyph.dot.cy} r={glyph.dot.r} fill={glyph.dot.color} />
+          ) : null}
         </svg>
       ) : (
         <span className="provider-logo-text">{glyph.initials}</span>
