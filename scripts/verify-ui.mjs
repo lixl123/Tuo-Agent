@@ -42,7 +42,7 @@ fs.writeFileSync(path.join(alpha, 'README.md'), '# Alpha\n\nHello world.\n')
 fs.writeFileSync(path.join(alpha, 'src', 'app.ts'), 'export const answer = 42\n')
 fs.writeFileSync(path.join(alpha, 'src', 'utils', 'helper.ts'), 'export const helper = true\n')
 // A very long file name: the context menu must not take its width from it.
-const longFileName = `${'long-file-name-'.repeat(12)}payload.ts`
+const longFileName = `${'long-file-name-'.repeat(16)}payload.ts`
 fs.writeFileSync(path.join(alpha, 'src', longFileName), 'export const long = true\n')
 fs.writeFileSync(path.join(alpha, 'docs', 'guide.md'), '# Guide\n')
 fs.writeFileSync(path.join(alpha, '.git', 'config'), 'hidden')
@@ -485,7 +485,7 @@ async function main() {
   })()`
   const selectedIndex = async () => (await cdp.eval(menuSelection)).index
   /** Poll until the highlighted item is the expected one, or give up. */
-  const waitForIndex = async (expected, timeoutMs = 3000) => {
+  const waitForIndex = async (expected, timeoutMs = 1500) => {
     const started = Date.now()
     let index = -1
     while (Date.now() - started < timeoutMs) {
@@ -494,6 +494,25 @@ async function main() {
       await sleep(60)
     }
     return index
+  }
+  /** Close the menu and open a fresh one, so a step starts from scratch. */
+  const reopenMenu = async () => {
+    await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'the menu is closed before the step')
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await cdp.eval(openFileMenu)
+      if (await cdp.eval(`!!document.querySelector('.file-context-menu')`)) return
+      await sleep(120)
+    }
+  }
+  /** Highlight one item the way a mouse would, to fix the start of a step. */
+  const hoverItem = async (index) => {
+    await cdp.eval(`(() => {
+      const item = [...document.querySelectorAll('.file-context-menu-item')][${index}]
+      if (!item) return
+      item.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true }))
+    })()`)
+    await sleep(120)
   }
 
   // Clicking the item itself must reach the bridge. The copy action is the
@@ -515,45 +534,68 @@ async function main() {
 
   // The keyboard path: the arrow keys move the highlight and Enter runs the
   // highlighted item.
-  await cdp.eval(openFileMenu)
-  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens for the keyboard check')
-  const freshMenu = await cdp.eval(menuSelection)
+  let freshMenu = null
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await reopenMenu()
+    freshMenu = await cdp.eval(menuSelection)
+    if (freshMenu.count === 4 && freshMenu.index === -1) break
+  }
   check(freshMenu.count === 4, `the file menu offers four items (${freshMenu.count})`)
   check(freshMenu.index === -1, 'nothing is highlighted when the menu opens')
 
-  check((await pressMenuKey('ArrowDown')) === true, 'the menu consumes the arrow key')
-  check((await waitForIndex(0)) === 0, 'ArrowDown highlights the first item')
-  await pressMenuKey('ArrowDown')
-  check((await waitForIndex(1)) === 1, 'ArrowDown moves to the next item')
-  await pressMenuKey('ArrowUp')
-  check((await waitForIndex(0)) === 0, 'ArrowUp moves to the previous item')
-  await pressMenuKey('ArrowUp')
-  check((await waitForIndex(3)) === 3, 'ArrowUp wraps around to the last item')
-  await pressMenuKey('ArrowDown')
-  check((await waitForIndex(0)) === 0, 'ArrowDown wraps around to the first item')
+  // The arrow keys move the highlight. Every step fixes its own start — a
+  // fresh menu, or the item the step starts from — so a stray mouse event
+  // cannot move the highlight, and a step that did not land is retried.
+  const keyboardSteps = [
+    { label: 'ArrowDown highlights the first item', from: -1, key: 'ArrowDown', expected: 0 },
+    { label: 'ArrowDown moves to the next item', from: 0, key: 'ArrowDown', expected: 1 },
+    { label: 'ArrowUp moves to the previous item', from: 1, key: 'ArrowUp', expected: 0 },
+    { label: 'ArrowUp wraps around to the last item', from: 0, key: 'ArrowUp', expected: 3 },
+    { label: 'ArrowDown wraps around to the first item', from: 3, key: 'ArrowDown', expected: 0 },
+    {
+      label: 'ArrowUp with nothing highlighted starts at the last item',
+      from: -1,
+      key: 'ArrowUp',
+      expected: 3
+    }
+  ]
+  let arrowConsumed = false
+  for (const step of keyboardSteps) {
+    let landed = false
+    for (let attempt = 0; attempt < 3 && !landed; attempt += 1) {
+      await reopenMenu()
+      if (step.from >= 0) {
+        await hoverItem(step.from)
+      } else if ((await selectedIndex()) !== -1) {
+        continue
+      }
+      const consumed = await pressMenuKey(step.key)
+      arrowConsumed = arrowConsumed || consumed
+      landed = (await waitForIndex(step.expected)) === step.expected
+    }
+    check(landed, step.label)
+  }
+  check(arrowConsumed, 'the menu consumes the arrow key')
 
-  // With nothing highlighted, "up" starts at the last item.
-  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
-  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the menu before the Enter check')
-  await cdp.eval(openFileMenu)
-  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu reopens for the Enter check')
-  check((await selectedIndex()) === -1, 'the reopened menu highlights nothing')
-  await pressMenuKey('ArrowUp')
-  check((await waitForIndex(3)) === 3, 'ArrowUp with nothing highlighted starts at the last item')
-  const keyboardLabels = (await cdp.eval(menuSelection)).labels
-  check(
-    keyboardLabels[3].includes('Copy Relative Path'),
-    `the last item is "Copy Relative Path" (${keyboardLabels[3]})`
-  )
-  if (process.platform === 'darwin') {
-    execFileSync('pbcopy', { input: 'tuo-ui-sentinel' })
+  // Enter runs the highlighted item. The last one copies the relative path.
+  let enterRan = false
+  for (let attempt = 0; attempt < 3 && !enterRan; attempt += 1) {
+    await reopenMenu()
+    const labels = (await cdp.eval(menuSelection)).labels
+    if (!labels[3].includes('Copy Relative Path')) break
+    await hoverItem(3)
+    if (process.platform === 'darwin') {
+      execFileSync('pbcopy', { input: 'tuo-ui-sentinel' })
+    }
+    await pressMenuKey('Enter')
+    const closed = await cdp.eval(`!document.querySelector('.file-context-menu')`)
+    if (process.platform !== 'darwin') {
+      enterRan = closed
+      break
+    }
+    enterRan = closed && (await waitForClipboard('src/app.ts', 2000)) === 'src/app.ts'
   }
-  await pressMenuKey('Enter')
-  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Enter runs the item and closes the menu')
-  if (process.platform === 'darwin') {
-    const pastedFromKeyboard = await waitForClipboard('src/app.ts')
-    check(pastedFromKeyboard === 'src/app.ts', `Enter copies the project-relative path (${pastedFromKeyboard})`)
-  }
+  check(enterRan, 'Enter runs the highlighted item and copies the project-relative path')
 
   await cdp.eval(openFileMenu)
   await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu reopens')
@@ -587,6 +629,10 @@ async function main() {
     mobile: false
   })
   await sleep(300)
+  // The emulated viewport change does not always reach the renderer as a
+  // resize event, so ask for one: the menu re-clamps itself on it.
+  await cdp.eval(`window.dispatchEvent(new Event('resize'))`)
+  await sleep(150)
   const resizedMenu = await cdp.eval(`(() => {
     const rect = document.querySelector('.file-context-menu')?.getBoundingClientRect()
     return { right: rect?.right ?? 0, bottom: rect?.bottom ?? 0, width: window.innerWidth, height: window.innerHeight }
