@@ -93,7 +93,10 @@ const child = spawn(electronBin, ['.'], {
     ...process.env,
     REMOTE_DEBUGGING_PORT: String(port),
     HR_USER_DATA: userData,
-    HR_LANG: 'en'
+    HR_LANG: 'en',
+    // The main process logs the file actions instead of opening them, so the
+    // check never launches another application.
+    HR_DEBUG_FILE_ACTIONS: '1'
   },
   detached: true,
   stdio: ['ignore', 'pipe', 'pipe']
@@ -160,6 +163,30 @@ class Cdp {
     fs.writeFileSync(targetPath, Buffer.from(result.data, 'base64'))
   }
 
+  /**
+   * A real double click with the mouse: two press/release pairs at the same
+   * point, the second one with clickCount 2, which is what makes the browser
+   * raise the `dblclick` event.
+   */
+  async doubleClick(x, y) {
+    for (const clickCount of [1, 2]) {
+      await this.send('Input.dispatchMouseEvent', {
+        type: 'mousePressed',
+        x,
+        y,
+        button: 'left',
+        clickCount
+      })
+      await this.send('Input.dispatchMouseEvent', {
+        type: 'mouseReleased',
+        x,
+        y,
+        button: 'left',
+        clickCount
+      })
+    }
+  }
+
   close() {
     this.ws.close()
   }
@@ -178,6 +205,16 @@ async function waitFor(fn, label, timeoutMs = 8000) {
     await sleep(120)
   }
   throw new Error(`timed out waiting for ${label} (last: ${JSON.stringify(last)})`)
+}
+
+/** Wait until the main process logged the given line. */
+async function waitForLog(needle, timeoutMs = 8000) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (logs.includes(needle)) return true
+    await sleep(120)
+  }
+  return false
 }
 
 async function main() {
@@ -348,6 +385,73 @@ async function main() {
   })`)
   check(treeState.names.includes('app.ts') && treeState.names.includes('helper.ts'), 'nested folders expand lazily')
   check(/B/.test(treeState.appMeta) && /TS/.test(treeState.appMeta), `file meta shows size and extension (${treeState.appMeta})`)
+
+  console.log('\nDouble click opens a file with the default app')
+  // The main process logs the open target instead of launching an
+  // application (HR_DEBUG_FILE_ACTIONS=1), so the check is safe here.
+  const appRowPoint = await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))
+    const rect = row.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })()`)
+  await cdp.doubleClick(appRowPoint.x, appRowPoint.y)
+  const appOpened = await waitForLog('[file-action] open')
+  check(appOpened, 'a double click asks the main process to open the file')
+  check(
+    logs.includes(path.join(alpha, 'src', 'app.ts')),
+    `the double click targets the file that was clicked (${path.join(alpha, 'src', 'app.ts')})`
+  )
+
+  // A single click must not open anything.
+  const openedBefore = (logs.match(/\[file-action\] open/g) ?? []).length
+  const helperRowPoint = await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('helper.ts'))
+    const rect = row.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })()`)
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: helperRowPoint.x,
+    y: helperRowPoint.y,
+    button: 'left',
+    clickCount: 1
+  })
+  await cdp.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: helperRowPoint.x,
+    y: helperRowPoint.y,
+    button: 'left',
+    clickCount: 1
+  })
+  await sleep(400)
+  const openedAfter = (logs.match(/\[file-action\] open/g) ?? []).length
+  check(openedAfter === openedBefore, 'a single click does not open the file')
+
+  // The keyboard equivalent: Enter on a focused file row opens it once.
+  const openedBeforeEnter = (logs.match(/\[file-action\] open/g) ?? []).length
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('helper.ts'))
+    row.focus()
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })()`)
+  const helperOpened = await waitForLog(path.join(alpha, 'src', 'utils', 'helper.ts'))
+  await sleep(300)
+  const openedAfterEnter = (logs.match(/\[file-action\] open/g) ?? []).length
+  check(helperOpened, 'Enter on a focused file row opens the file')
+  check(openedAfterEnter === openedBeforeEnter + 1, 'Enter opens the file exactly once')
+
+  // A double click on a folder expands it once instead of toggling it twice.
+  const docsRowPoint = await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-dir')].find((el) => el.textContent.includes('docs'))
+    const rect = row.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })()`)
+  await cdp.doubleClick(docsRowPoint.x, docsRowPoint.y)
+  await sleep(400)
+  const docsExpanded = await cdp.eval(
+    `[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'guide.md')`
+  )
+  check(docsExpanded, 'a double click on a folder expands it once')
 
   console.log('\nFile context menu')
   await cdp.eval(`(() => {

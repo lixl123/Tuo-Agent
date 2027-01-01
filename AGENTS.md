@@ -109,6 +109,7 @@ src/
   renderer/src/App.tsx   Shell: sidebar + top strip + overview/chat + composer + file pane
   renderer/src/state.ts  Event → UI reducer (chat) + per-session workspace reducer
   renderer/src/composer-triggers.ts  Pure `/` skill + `@` file trigger parsing, insertion, filtering
+  renderer/src/file-action-runner.ts  Runs a file-pane OS action and logs its failure
   renderer/src/window-state.ts  Window/fullscreen state → CSS hooks on the document element
   renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, ProviderLogo, …
   renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
@@ -296,8 +297,8 @@ mention menu, two-pane settings dialog (general / appearance / agent), theme + l
 settings, user-added models (MiniMax, Kimi presets), multi-project workspace (project overview,
 per-project conversations with per-session hosts, background runs, persisted project/session
 state), right-hand lazily loaded file pane with path validation, file pane context menu
-(open containing folder, open with default app, copy path), in-app update check with a
-download-and-install flow (settings → 通用 → 更新).
+(open containing folder, open with default app, copy path) and double-click to open a file with
+the default app, in-app update check with a download-and-install flow (settings → 通用 → 更新).
 
 Not done yet: transcript persistence across app restarts (`SessionManager.inMemory()` is still used),
 forking conversations, deliverables/diff panel, MCP management UI, more provider presets,

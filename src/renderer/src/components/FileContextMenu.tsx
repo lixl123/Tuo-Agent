@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FileNode, FilePathResult } from '../../../shared/protocol.js'
+import type { FileNode } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
+import { runFileAction } from '../file-action-runner.js'
 import './FileContextMenu.css'
 
 export interface FileContextMenuProps {
@@ -16,21 +17,6 @@ interface MenuItem {
   id: string
   label: string
   run: () => void
-}
-
-/**
- * Run one file action in the main process. The renderer shows no toast, so a
- * failure — a file that vanished between the listing and the right-click,
- * for example — is only logged.
- */
-function runAction(action: Promise<FilePathResult>): void {
-  void action
-    .then((result) => {
-      if (!result.ok) console.warn('[file-menu]', result.error ?? 'unknown')
-    })
-    .catch((error: unknown) => {
-      console.warn('[file-menu]', error)
-    })
 }
 
 /**
@@ -52,29 +38,29 @@ export function FileContextMenu(props: FileContextMenuProps): React.JSX.Element 
       list.push({
         id: 'reveal',
         label: t('menu.reveal'),
-        run: () => runAction(window.agent.showInFolder({ projectId, path: node.path }))
+        run: () => runFileAction(window.agent.showInFolder({ projectId, path: node.path }))
       })
       list.push({
         id: 'openDefault',
         label: t('menu.openDefault'),
-        run: () => runAction(window.agent.openWithDefault({ projectId, path: node.path }))
+        run: () => runFileAction(window.agent.openWithDefault({ projectId, path: node.path }))
       })
     } else {
       list.push({
         id: 'openFolder',
         label: t('menu.openFolder'),
-        run: () => runAction(window.agent.showInFolder({ projectId, path: node.path }))
+        run: () => runFileAction(window.agent.showInFolder({ projectId, path: node.path }))
       })
     }
     list.push({
       id: 'copyAbsolute',
       label: t('menu.copyAbsolute'),
-      run: () => runAction(window.agent.copyPath({ projectId, path: node.path, form: 'absolute' }))
+      run: () => runFileAction(window.agent.copyPath({ projectId, path: node.path, form: 'absolute' }))
     })
     list.push({
       id: 'copyRelative',
       label: t('menu.copyRelative'),
-      run: () => runAction(window.agent.copyPath({ projectId, path: node.path, form: 'relative' }))
+      run: () => runFileAction(window.agent.copyPath({ projectId, path: node.path, form: 'relative' }))
     })
     return list
   }, [projectId, node.kind, node.path, t])

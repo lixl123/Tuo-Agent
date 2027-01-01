@@ -71,11 +71,27 @@ let mainWindow: BrowserWindow | null = null
 
 // The file actions need the OS services; they are injected here so that this
 // module stays the only place that knows about Electron.
+//
+// HR_DEBUG_FILE_ACTIONS=1 logs the target instead of opening it, so a
+// headless UI check can assert on the action without launching an application.
+const debugFileActions = process.env.HR_DEBUG_FILE_ACTIONS === '1'
 const fileActionDeps: FileActionDeps = {
   resolveProjectPath: (projectId, relativePath) =>
     workspace.resolveProjectPath(projectId, relativePath),
-  openPath: (target) => shell.openPath(target),
-  showItemInFolder: (target) => shell.showItemInFolder(target),
+  openPath: (target) => {
+    if (debugFileActions) {
+      console.log('[file-action] open', target)
+      return Promise.resolve('')
+    }
+    return shell.openPath(target)
+  },
+  showItemInFolder: (target) => {
+    if (debugFileActions) {
+      console.log('[file-action] reveal', target)
+      return
+    }
+    shell.showItemInFolder(target)
+  },
   writeText: (text) => clipboard.writeText(text)
 }
 

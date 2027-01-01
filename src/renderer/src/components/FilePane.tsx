@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FileErrorCode, FileNode, Project } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
+import { runFileAction } from '../file-action-runner.js'
 import { FileContextMenu } from './FileContextMenu.js'
 import { FileTypeIcon } from './FileTypeIcon.js'
 
@@ -187,6 +188,19 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
     [projectId]
   )
 
+  /**
+   * Open a row with the OS default application: a file with the program it is
+   * associated with. The main process validates the path before the shell
+   * sees it.
+   */
+  const openNode = useCallback(
+    (node: FileNode): void => {
+      if (!projectId) return
+      runFileAction(window.agent.openWithDefault({ projectId, path: node.path }))
+    },
+    [projectId]
+  )
+
   const renderEntries = (entries: FileNode[], depth: number): React.ReactNode =>
     entries.map((node) => {
       const indent = 10 + depth * 14
@@ -199,7 +213,12 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
               type="button"
               className={`file-row file-row-dir ${isOpen ? 'open' : ''}`}
               style={{ paddingLeft: indent }}
-              onClick={() => toggleDir(node)}
+              onClick={(event) => {
+                // The second click of a double click must not collapse the
+                // folder again — `detail` counts the clicks of the series.
+                if (event.detail > 1) return
+                toggleDir(node)
+              }}
               onContextMenu={(event) => openMenu(node, event)}
               aria-expanded={isOpen}
               title={node.name}
@@ -266,19 +285,27 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
       }
 
       return (
-        <div
+        <button
+          type="button"
           className="file-row file-row-file"
           key={node.path}
           style={{ paddingLeft: indent }}
+          onDoubleClick={() => openNode(node)}
+          onKeyDown={(event) => {
+            // The keyboard equivalent of the double click. `preventDefault`
+            // stops the button from also raising a click.
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            openNode(node)
+          }}
           onContextMenu={(event) => openMenu(node, event)}
+          title={`${node.name} · ${t('hint.openDefault')}`}
         >
           <span className="file-chevron-spacer" />
           <FileTypeIcon extension={node.extension} />
-          <span className="file-name truncate" title={node.name}>
-            {node.name}
-          </span>
+          <span className="file-name truncate">{node.name}</span>
           <span className="file-meta">{formatFileMeta(node, t)}</span>
-        </div>
+        </button>
       )
     })
 

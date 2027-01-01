@@ -33,6 +33,8 @@ src/
     Sidebar.tsx          左侧导航（项目分组、会话列表、插件入口）
     ProjectHome.tsx      首页项目概览与空状态入口
     FilePane.tsx         右侧当前项目文件树（懒加载、刷新、可折叠/拖动）
+    FileContextMenu.tsx  文件行右键菜单（自绘、键盘可操作）
+    file-action-runner.ts 文件栏 OS 动作的调用与失败日志（渲染进程侧）
     Composer.tsx         DSH 风格输入卡片（附件行 + 输入行 + 发送按钮 + `/` 与 `@` 建议菜单）
     composer-triggers.ts 输入框触发解析、补全插入与技能过滤（纯函数）
     i18n/composer.ts     建议菜单语言包（特性命名空间）
@@ -66,6 +68,9 @@ scripts/verify-ui.mjs    基于 CDP 的真实界面冒烟（先 npm run build）
   `.git` / `node_modules` 等噪音目录；刷新按钮、折叠与拖动调宽均可用。所有读取走主进程 IPC，
   主进程用 `path.resolve` / `path.relative` / `realpath` 校验路径在项目根目录内，拒绝绝对路径、
   `..` 越界与指向项目外的符号链接。
+- **双击打开文件**：双击文件行直接用系统默认程序打开该文件（与右键菜单里的「用默认程序打开」
+  是同一条 IPC，主进程同样先做路径校验）；文件行是按钮，聚焦后按 Enter 同样可以打开。单击不会
+  触发打开，双击目录只会展开一次而不会来回折叠。
 
 ## 设置与模型选择
 
@@ -189,6 +194,7 @@ node scripts/sign-mac-app.mjs "/Applications/Tuo Agent.app" --strip-quarantine
 | 环境变量 | 作用 |
 |---|---|
 | `HR_DEBUG_EVENTS=1` | 主进程打印每一条 pi 事件类型 |
+| `HR_DEBUG_FILE_ACTIONS=1` | 主进程打印文件栏的打开/定位目标而不真正执行 |
 | `HR_SMOKE_PROMPT="..."` | 启动后自动发送一条 prompt，便于无头验证 |
 | `HR_LANG=en\|zh` | 强制界面语言（等同 `?lang=` 深链参数） |
 | `HR_SEARCH="settings=1&demoImage=1"` | 启动时打开设置弹窗 / 附带一张演示图片 |

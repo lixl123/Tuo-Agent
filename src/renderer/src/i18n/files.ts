@@ -28,6 +28,8 @@ const en = {
   'menu.copyAbsolute': 'Copy Absolute Path',
   'menu.copyRelative': 'Copy Relative Path',
 
+  'hint.openDefault': 'Double-click to open with the default app',
+
   'error.outside': 'That path is outside the project folder.',
   'error.not_found': 'The folder does not exist.',
   'error.denied': 'Permission denied while reading this folder.',
@@ -58,6 +60,8 @@ const zh: Record<keyof typeof en, string> = {
   'menu.openDefault': '用默认程序打开',
   'menu.copyAbsolute': '复制绝对路径',
   'menu.copyRelative': '复制相对路径',
+
+  'hint.openDefault': '双击用默认程序打开',
 
   'error.outside': '该路径位于项目文件夹之外。',
   'error.not_found': '文件夹不存在。',
