@@ -27,7 +27,8 @@ npm run typecheck        # tsc -p tsconfig.node.json && tsc -p tsconfig.web.json
 npm run package:win      # electron-builder → release/*.exe
 npm run smoke            # headless pi SDK smoke test
 npm run verify:features  # model list/switch/thinking + image attachment, real pi call
-node scripts/verify-projects.mjs  # headless project store / multi-session routing / file-path checks
+node scripts/verify-projects.mjs  # headless project store / multi-session routing / file-path & search checks
+node scripts/verify-composer.mjs  # headless `/` skill and `@` file trigger checks
 node scripts/verify-ui.mjs        # CDP UI smoke (run `npm run build` first; temp user-data dir)
 npm run icons            # regenerate build/icon.{png,ico,icns} + renderer logo assets
 npm run icons:patch-dev  # re-apply name/icon to the local Electron.app (macOS)
@@ -67,9 +68,10 @@ src/
   preload/index.ts       contextBridge: exposes window.agent (sandbox: true, contextIsolation: true)
   renderer/src/App.tsx   Shell: sidebar + top strip + overview/chat + composer + file pane
   renderer/src/state.ts  Event → UI reducer (chat) + per-session workspace reducer
+  renderer/src/composer-triggers.ts  Pure `/` skill + `@` file trigger parsing, insertion, filtering
   renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, …
   renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
-  renderer/src/i18n/     translations.ts (base) + per-feature namespaces + provider
+  renderer/src/i18n/     translations.ts (base) + per-feature namespaces (composer, images, …) + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
 ```
 
@@ -92,6 +94,20 @@ src/
   rejecting absolute paths, `..` traversal and symlinks that escape the project root. Noise
   entries (`.git`, `node_modules`, caches, `.DS_Store`, …) are hidden; subfolders load lazily.
 
+### Composer suggestion menus (`/` skills, `@` files)
+
+- Typing `/` at the start of the message opens a filterable skill menu. Skills come from
+  `window.agent.listSkills(sessionId)` → `AgentHost.listSkills()` →
+  `session.resourceLoader.getSkills()` — the same list pi uses to expand `/skill:name`, so the
+  menu only offers what actually works. Accepting inserts `/skill:<name> `.
+- Typing `@` at the start of the text or after whitespace opens a project file menu backed by
+  `files:search` (`searchProjectFiles` in `main/project-files.ts`): a bounded walk that skips
+  noise folders and symlinks, ranks path matches, and returns up to 200 entries with a
+  `truncated` flag. Accepting inserts `@<relative path> ` as plain text (pi's `prompt()` does not
+  expand `@file`; the model reads the file with its tools).
+- Trigger parsing and text edits live in `renderer/src/composer-triggers.ts` (pure, covered by
+  `scripts/verify-composer.mjs`). The menus support ↑/↓, Enter/Tab, Esc, and close on blur.
+
 ### Settings dialog
 
 Two panes: a category rail on the left (通用 / 外观 / 模型) and the selected category on the
@@ -103,7 +119,7 @@ owns its own state.
   (`useTheme()`, `useI18n()`), so the top strip stays in sync.
 - **模型** — model picker (read from pi) and the models the user added themselves.
 
-Model and thinking-level switching happen in the composer's accessory chips
+Model and thinking-level switching happen in the composer's toolbar chips
 (`ModelSwitcher`, `ThinkingSwitcher`), not in the settings dialog.
 
 ### User-added models
@@ -172,10 +188,11 @@ the process working directory as a project first.
 ## Current state / next steps
 
 Done: pi session embedding, streaming chat, tool-call cards, DSH-styled shell, zh/en i18n,
-image attachments (pick / paste / drag-drop), two-pane settings dialog (general / appearance /
-agent), theme + language settings, user-added models (MiniMax, Kimi presets), multi-project
-workspace (project overview, per-project conversations with per-session hosts, background runs,
-persisted project/session state), right-hand lazily loaded file pane with path validation.
+image attachments (pick / paste / drag-drop), composer `/` skill menu and `@` project file
+mention menu, two-pane settings dialog (general / appearance / agent), theme + language
+settings, user-added models (MiniMax, Kimi presets), multi-project workspace (project overview,
+per-project conversations with per-session hosts, background runs, persisted project/session
+state), right-hand lazily loaded file pane with path validation.
 
 Not done yet: transcript persistence across app restarts (`SessionManager.inMemory()` is still used),
 forking conversations, deliverables/diff panel, MCP management UI, more provider presets,

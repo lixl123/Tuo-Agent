@@ -33,6 +33,11 @@ fs.mkdirSync(path.join(alpha, 'src', 'utils'), { recursive: true })
 fs.mkdirSync(path.join(alpha, 'docs'), { recursive: true })
 fs.mkdirSync(path.join(alpha, '.git'), { recursive: true })
 fs.mkdirSync(path.join(alpha, 'node_modules', 'pkg'), { recursive: true })
+fs.mkdirSync(path.join(alpha, '.pi', 'skills', 'demo-skill'), { recursive: true })
+fs.writeFileSync(
+  path.join(alpha, '.pi', 'skills', 'demo-skill', 'SKILL.md'),
+  '---\nname: demo-skill\ndescription: Demo skill for the composer menu\n---\n\nRun the demo.\n'
+)
 fs.writeFileSync(path.join(alpha, 'README.md'), '# Alpha\n\nHello world.\n')
 fs.writeFileSync(path.join(alpha, 'src', 'app.ts'), 'export const answer = 42\n')
 fs.writeFileSync(path.join(alpha, 'src', 'utils', 'helper.ts'), 'export const helper = true\n')
@@ -227,6 +232,7 @@ async function main() {
     strip: document.querySelector('.top-strip-path')?.textContent ?? '',
     fileRows: [...document.querySelectorAll('.file-row')].map((e) => e.textContent),
     fileNames: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
+    rowKinds: [...document.querySelectorAll('.file-row')].map((e) => (e.classList.contains('file-row-dir') ? 'dir' : 'file')),
     composerChips: [...document.querySelectorAll('.composer-chip')].map((e) => e.textContent),
     hero: !!document.querySelector('.hero'),
     sessionSelected: document.querySelectorAll('.session-row.selected').length
@@ -235,12 +241,79 @@ async function main() {
   check(chatState.sessionSelected === 1, 'sidebar highlights the active conversation')
   check(chatState.fileNames.includes('src') && chatState.fileNames.includes('docs') && chatState.fileNames.includes('README.md'), 'file pane lists the project folder')
   check(!chatState.fileNames.includes('.git') && !chatState.fileNames.includes('node_modules'), 'file pane hides .git and node_modules')
-  const firstDirIndex = chatState.fileRows.findIndex((text) => text.includes('src'))
-  const readmeIndex = chatState.fileRows.findIndex((text) => text.includes('README.md'))
-  check(chatState.fileRows[0].includes('docs') && firstDirIndex < readmeIndex, 'directories are listed before files')
+  const firstFileRow = chatState.rowKinds.indexOf('file')
+  check(
+    firstFileRow > 0 && chatState.rowKinds.slice(0, firstFileRow).every((kind) => kind === 'dir'),
+    'directories are listed before files'
+  )
   check(/MB|KB|B|README|MD/.test(chatState.fileRows.find((t) => t.includes('README.md'))), 'file rows show size/type metadata')
   check(chatState.composerChips.some((chip) => chip.includes('alpha')), 'composer workspace chip shows the project')
   check(chatState.hero, 'empty conversation shows the hero')
+
+  console.log('\nComposer `/` skill menu and `@` file mention menu')
+  const setComposerValue = (text, cursorPos = text.length) => `(() => {
+    const input = document.querySelector('.composer-input')
+    input.focus()
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(input, ${JSON.stringify(text)})
+    input.setSelectionRange(${cursorPos}, ${cursorPos})
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`
+  const pressComposerKey = (key) => `(() => {
+    const input = document.querySelector('.composer-input')
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))
+  })()`
+
+  await cdp.eval(setComposerValue('/demo'))
+  await waitFor(
+    () => cdp.eval(`[...document.querySelectorAll('.composer-menu-item')].some((e) => e.textContent.includes('/skill:demo-skill'))`),
+    'skill menu lists the project skill'
+  )
+  const skillMenu = await cdp.eval(`({
+    title: document.querySelector('.composer-menu-title')?.textContent ?? '',
+    items: [...document.querySelectorAll('.composer-menu-item')].map((e) => e.textContent)
+  })`)
+  check(/Skills/.test(skillMenu.title), 'typing `/` at the start opens the skill menu')
+  check(skillMenu.items.length === 1 && skillMenu.items[0].includes('Demo skill for the composer menu'), 'the skill menu filters by the typed query')
+
+  await cdp.eval(pressComposerKey('Escape'))
+  await waitFor(() => cdp.eval(`!document.querySelector('.composer-menu')`), 'Escape closes the skill menu')
+  check(true, 'Escape dismisses the suggestion menu')
+
+  await cdp.eval(setComposerValue('/demox'))
+  await sleep(60)
+  await cdp.eval(setComposerValue('/demo'))
+  await waitFor(
+    () => cdp.eval(`[...document.querySelectorAll('.composer-menu-item')].some((e) => e.textContent.includes('/skill:demo-skill'))`),
+    'skill menu reopened'
+  )
+  await cdp.eval(pressComposerKey('Enter'))
+  await waitFor(() => cdp.eval(`document.querySelector('.composer-input')?.value === '/skill:demo-skill '`), 'skill insertion')
+  const skillValue = await cdp.eval(`({ value: document.querySelector('.composer-input').value, menu: !!document.querySelector('.composer-menu') })`)
+  check(skillValue.value === '/skill:demo-skill ', 'Enter inserts the `/skill:name ` command')
+  check(!skillValue.menu, 'the skill menu closes after inserting')
+
+  await cdp.eval(setComposerValue('@app'))
+  await waitFor(
+    () => cdp.eval(`[...document.querySelectorAll('.composer-menu-item')].some((e) => e.textContent.includes('src/app.ts'))`),
+    'file menu lists matching project files'
+  )
+  const fileMenu = await cdp.eval(`({
+    title: document.querySelector('.composer-menu-title')?.textContent ?? '',
+    items: [...document.querySelectorAll('.composer-menu-item')].map((e) => e.textContent)
+  })`)
+  check(/Project files/.test(fileMenu.title), 'typing `@` opens the project file menu')
+  check(fileMenu.items[0].includes('src/app.ts'), 'file search ranks the matching file first')
+  check(!fileMenu.items.some((item) => item.includes('.git') || item.includes('node_modules')), 'file menu hides noise folders')
+
+  await cdp.eval(pressComposerKey('Enter'))
+  await waitFor(() => cdp.eval(`document.querySelector('.composer-input')?.value === '@src/app.ts '`), 'file insertion')
+  const fileValue = await cdp.eval(`({ value: document.querySelector('.composer-input').value, menu: !!document.querySelector('.composer-menu') })`)
+  check(fileValue.value === '@src/app.ts ', 'Enter inserts the `@relative/path ` mention')
+  check(!fileValue.menu, 'the file menu closes after inserting')
+
+  await cdp.eval(setComposerValue(''))
+  await sleep(80)
 
   console.log('\nLazy loading folders')
   await cdp.eval(`(() => {

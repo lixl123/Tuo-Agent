@@ -10,6 +10,8 @@ import type {
   CustomProvider,
   FileListRequest,
   FileListResult,
+  FileSearchRequest,
+  FileSearchResult,
   ImageAttachment,
   ListProviderModelsRequest,
   ModelOption,
@@ -19,10 +21,11 @@ import type {
   QueueBehavior,
   SessionMeta,
   SessionSummary,
+  SkillOption,
   WorkspaceEvent
 } from '../shared/protocol.js'
 import { CustomProviderStore, findPreset } from './custom-providers.js'
-import { fileErrorCode, listProjectDirectory } from './project-files.js'
+import { fileErrorCode, listProjectDirectory, searchProjectFiles } from './project-files.js'
 import {
   ProjectStore,
   type StoredProject,
@@ -38,6 +41,8 @@ export interface SessionHost {
   state(): AgentState
   prompt(text: string, behavior?: QueueBehavior, images?: ImageAttachment[]): Promise<void>
   abort(): Promise<void>
+  /** Skills loaded for this session, offered by the composer's `/` menu. */
+  listSkills(): SkillOption[]
   setModel(provider: string, modelId: string): Promise<void>
   setThinkingLevel(level: string): Promise<void>
   /** Reload user-added providers from the app store into this host's runtime. */
@@ -521,6 +526,35 @@ export class WorkspaceService {
       return { path: listed.path, entries: listed.entries }
     } catch (error) {
       return { path: requestedPath, entries: [], error: fileErrorCode(error) }
+    }
+  }
+
+  /** Search project files by path for the composer's `@` mention menu. */
+  async searchProjectFiles(request: FileSearchRequest): Promise<FileSearchResult> {
+    const query = typeof request?.query === 'string' ? request.query : ''
+    const project = request?.projectId ? this.projects.get(request.projectId) : undefined
+    if (!project) {
+      return { entries: [], truncated: false, error: 'not_found' }
+    }
+    try {
+      const result = await searchProjectFiles(project.path, query, request.limit)
+      return { entries: result.entries, truncated: result.truncated }
+    } catch (error) {
+      return { entries: [], truncated: false, error: fileErrorCode(error) }
+    }
+  }
+
+  /** Skills loaded for one session, offered by the composer's `/` menu. */
+  async listSkills(sessionId: string): Promise<SkillOption[]> {
+    const record = sessionId ? this.sessions.get(sessionId) : undefined
+    if (!record) return []
+    const host = await this.ensureHost(record)
+    if (!host) return []
+    try {
+      return host.listSkills()
+    } catch (error) {
+      console.error('[workspace] could not list skills', error)
+      return []
     }
   }
 

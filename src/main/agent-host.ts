@@ -10,6 +10,7 @@ import type {
   ImageAttachment,
   MessageRole,
   QueueBehavior,
+  SkillOption,
   UsageInfo
 } from '../shared/protocol'
 import { CustomProviderStore, toPiProviderConfig } from './custom-providers.js'
@@ -436,6 +437,28 @@ export class AgentHost {
       await this.session.abort()
     } catch (error) {
       this.emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /**
+   * Skills loaded for this session. This is the same list pi uses to expand
+   * `/skill:name` prompts, so the composer menu matches what actually works.
+   */
+  listSkills(): SkillOption[] {
+    const session = this.session
+    if (!session) return []
+    try {
+      return session.resourceLoader
+        .getSkills()
+        .skills.map((skill) => ({
+          name: skill.name,
+          description: skill.description ?? '',
+          path: skill.filePath
+        }))
+        .sort((left, right) => left.name.localeCompare(right.name))
+    } catch (error) {
+      console.error('[agent] could not read skills', error)
+      return []
     }
   }
 

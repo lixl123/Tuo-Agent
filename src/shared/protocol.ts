@@ -325,6 +325,31 @@ export interface FileListResult {
   error?: FileErrorCode
 }
 
+/** A skill available in one session, offered by the composer's `/` menu. */
+export interface SkillOption {
+  name: string
+  description: string
+  /** Absolute path of the skill's SKILL.md. */
+  path: string
+}
+
+/** Search project files by path for the composer's `@` file mention menu. */
+export interface FileSearchRequest {
+  projectId: string
+  /** Free text typed after `@`; empty lists the first files. */
+  query: string
+  /** Maximum number of entries to return. Main clamps it to a safe range. */
+  limit?: number
+}
+
+export interface FileSearchResult {
+  entries: FileNode[]
+  /** True when more files matched than the returned entries hold. */
+  truncated: boolean
+  /** Present when the project folder could not be searched. */
+  error?: FileErrorCode
+}
+
 export const IPC = {
   snapshot: 'workspace:snapshot',
   pickProjectFolder: 'workspace:pick-project-folder',
@@ -337,9 +362,11 @@ export const IPC = {
   deleteSession: 'workspace:delete-session',
   selectSession: 'workspace:select-session',
   listProjectFiles: 'files:list',
+  searchProjectFiles: 'files:search',
   prompt: 'agent:prompt',
   abort: 'agent:abort',
   state: 'agent:state',
+  listSkills: 'agent:list-skills',
   listModels: 'settings:list-models',
   setModel: 'settings:set-model',
   setThinkingLevel: 'settings:set-thinking-level',
@@ -372,11 +399,15 @@ export interface AgentBridge {
   selectSession(sessionId: string): Promise<AppSnapshot>
   /** List one directory of a project; the path is validated inside the project root. */
   listProjectFiles(request: FileListRequest): Promise<FileListResult>
+  /** Search a project's files by path, for the composer's `@` mention menu. */
+  searchProjectFiles(request: FileSearchRequest): Promise<FileSearchResult>
 
   prompt(sessionId: string, request: PromptRequest): Promise<void>
   abort(sessionId: string): Promise<void>
   /** Runtime state of one session; defaults to the active session. */
   getState(sessionId?: string): Promise<AgentState>
+  /** Skills loaded for one session, offered by the composer's `/` menu. */
+  listSkills(sessionId: string): Promise<SkillOption[]>
   setModel(sessionId: string, provider: string, modelId: string): Promise<void>
   setThinkingLevel(sessionId: string, level: string): Promise<void>
   listModels(): Promise<ModelOption[]>

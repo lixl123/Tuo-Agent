@@ -105,6 +105,7 @@ class FakeHost {
     this.preferredCalls = []
     this.holdPrompt = false
     this.releasePrompt = null
+    this.skills = []
   }
 
   onEvent(listener) {
@@ -164,6 +165,10 @@ class FakeHost {
 
   async abort() {
     this.aborts += 1
+  }
+
+  listSkills() {
+    return this.skills
   }
 
   async setModel(provider, modelId) {
@@ -370,6 +375,17 @@ async function main() {
       'every conversation owns a separate host with the project folder as cwd'
     )
 
+    hostA2.skills = [{ name: 'demo-skill', description: 'Demo', path: '/tmp/demo/SKILL.md' }]
+    const skillsA2 = await service1.listSkills(sessionA2)
+    check(
+      skillsA2.length === 1 && skillsA2[0].name === 'demo-skill' && skillsA2[0].description === 'Demo',
+      'listSkills returns the skills loaded by that session host'
+    )
+    check(
+      (await service1.listSkills('missing-session')).length === 0,
+      'listSkills returns an empty list for an unknown session'
+    )
+
     // Prompt routing and auto title.
     hostA2.holdPrompt = true
     const promptA2 = service1.prompt(sessionA2, { text: 'Hello world\nsecond line' })
@@ -533,6 +549,11 @@ async function main() {
     )
     const missingFiles = await service2.listProjectFiles({ projectId: projectCId, path: '' })
     check(missingFiles.error === 'not_found' && missingFiles.entries.length === 0, 'listing a missing project returns not_found')
+    const missingSearch = await service2.searchProjectFiles({ projectId: projectCId, query: '' })
+    check(
+      missingSearch.error === 'not_found' && missingSearch.entries.length === 0,
+      'searching a missing project returns not_found'
+    )
     fs.mkdirSync(projectC, { recursive: true })
     const reselectC = await service2.selectSession(sessionC)
     check(
@@ -663,6 +684,62 @@ async function main() {
     check(listingFile.error === 'not_directory', 'listing a file returns not_directory')
     const listingUnknown = await service2.listProjectFiles({ projectId: 'missing-project', path: '' })
     check(listingUnknown.error === 'not_found', 'unknown project returns not_found')
+
+    // File search for the composer's `@` mention menu.
+    const searchAll = await service2.searchProjectFiles({ projectId: filesProject.id, query: '' })
+    const searchPaths = searchAll.entries.map((entry) => entry.path)
+    check(
+      searchAll.error === undefined &&
+        searchPaths.includes('README.md') &&
+        searchPaths.includes('src/app.ts') &&
+        searchPaths.includes('src/nested/x.txt'),
+      'file search lists project files with relative paths'
+    )
+    check(
+      searchAll.entries.every((entry) => entry.kind === 'file') &&
+        searchPaths.every((entry) => !entry.includes('node_modules') && !entry.startsWith('.git')),
+      'file search only returns real files and hides noise folders'
+    )
+    check(
+      searchPaths.every((entry) => !entry.startsWith('inside-link') && !entry.startsWith('escape-link')),
+      'file search skips symlinks so it never leaves the project'
+    )
+    const searchApp = await service2.searchProjectFiles({ projectId: filesProject.id, query: 'app' })
+    check(searchApp.entries[0]?.path === 'src/app.ts', 'file search ranks a file-name prefix match first')
+    const searchReadme = await service2.searchProjectFiles({ projectId: filesProject.id, query: 'readme' })
+    check(searchReadme.entries[0]?.path === 'README.md', 'file search is case-insensitive')
+    const searchFolder = await service2.searchProjectFiles({ projectId: filesProject.id, query: 'nested' })
+    check(
+      searchFolder.entries.some((entry) => entry.path === 'src/nested/x.txt'),
+      'file search matches folder names in the path'
+    )
+    const searchFuzzy = await service2.searchProjectFiles({ projectId: filesProject.id, query: 'srx' })
+    check(
+      searchFuzzy.entries.some((entry) => entry.path === 'src/nested/x.txt'),
+      'file search supports subsequence matches'
+    )
+    const searchLimited = await service2.searchProjectFiles({
+      projectId: filesProject.id,
+      query: '',
+      limit: 1
+    })
+    check(
+      searchLimited.entries.length === 1 && searchLimited.truncated === true,
+      'file search honors the limit and reports truncation'
+    )
+    const searchNone = await service2.searchProjectFiles({
+      projectId: filesProject.id,
+      query: 'zzz-no-such-file'
+    })
+    check(
+      searchNone.entries.length === 0 && searchNone.truncated === false,
+      'file search returns no entries for an unmatched query'
+    )
+    const searchUnknown = await service2.searchProjectFiles({ projectId: 'missing-project', query: '' })
+    check(
+      searchUnknown.error === 'not_found' && searchUnknown.entries.length === 0,
+      'file search on an unknown project returns not_found'
+    )
 
     const secretDir = path.join(projectFiles, 'secret-dir')
     fs.mkdirSync(secretDir)

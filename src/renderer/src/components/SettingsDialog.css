@@ -66,6 +66,7 @@
   padding: 0 8px 10px;
   color: var(--ds-label-caption);
   font-size: 11px;
+  font-weight: var(--ds-weight-medium);
   letter-spacing: 0.6px;
   text-transform: uppercase;
 }
@@ -92,6 +93,7 @@
   cursor: pointer;
   font-family: inherit;
   font-size: 13px;
+  font-weight: var(--ds-weight-medium);
   text-align: left;
   transition: background var(--ds-duration-fast) var(--ds-ease), color var(--ds-duration-fast) var(--ds-ease);
 }
@@ -104,7 +106,7 @@
 .settings-nav-item.active {
   background: var(--ds-bg-layer-3);
   color: var(--ds-label-primary);
-  font-weight: 500;
+  font-weight: var(--ds-weight-strong);
 }
 
 .settings-nav-icon {
@@ -227,12 +229,14 @@
 .settings-description {
   margin: 0;
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
   color: var(--ds-label-tertiary);
 }
 
 .settings-count {
   flex: none;
   font-size: 11px;
+  font-weight: var(--ds-weight-medium);
   color: var(--ds-label-caption);
 }
 
@@ -267,6 +271,7 @@
 .settings-row-desc {
   color: var(--ds-label-tertiary);
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-row-control {
@@ -294,6 +299,7 @@
   color: var(--ds-label-primary);
   font-family: inherit;
   font-size: 12.5px;
+  font-weight: var(--ds-weight-medium);
   cursor: pointer;
   transition: border-color var(--ds-duration-fast) var(--ds-ease);
 }
@@ -328,6 +334,7 @@
 .settings-empty-text {
   margin: 0;
   font-size: 12.5px;
+  font-weight: var(--ds-weight-medium);
   color: var(--ds-label-tertiary);
 }
 
@@ -344,6 +351,7 @@
   border: 0.5px solid var(--ds-border-l1);
   color: var(--ds-label-tertiary);
   font-size: 13px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-state.error {
@@ -366,6 +374,7 @@
   color: var(--ds-label-secondary);
   cursor: pointer;
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
   transition: background var(--ds-duration-fast) var(--ds-ease), color var(--ds-duration-fast) var(--ds-ease),
     border-color var(--ds-duration-fast) var(--ds-ease);
 }
@@ -414,6 +423,7 @@
   color: var(--ds-label-caption);
   font-family: var(--ds-font-code);
   font-size: 11.5px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-model-meta {
@@ -432,6 +442,7 @@
   border-radius: var(--ds-radius-sm);
   color: var(--ds-label-tertiary);
   font-size: 11px;
+  font-weight: var(--ds-weight-medium);
   white-space: nowrap;
 }
 
@@ -460,12 +471,14 @@
 .settings-note {
   margin: 8px 0 0;
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
   color: var(--ds-label-caption);
 }
 
 .settings-inline-error {
   margin: 10px 16px 0;
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
   color: var(--ds-red-400);
 }
 
@@ -526,6 +539,7 @@
   color: var(--ds-label-caption);
   font-family: var(--ds-font-code);
   font-size: 11.5px;
+  font-weight: var(--ds-weight-medium);
 }
 
 /* --- buttons ------------------------------------------------------- */
@@ -540,6 +554,7 @@
   cursor: pointer;
   font-family: inherit;
   font-size: 12.5px;
+  font-weight: var(--ds-weight-medium);
   transition: background var(--ds-duration-fast) var(--ds-ease), color var(--ds-duration-fast) var(--ds-ease),
     border-color var(--ds-duration-fast) var(--ds-ease);
 }
@@ -610,6 +625,7 @@
 .settings-form-desc {
   color: var(--ds-label-tertiary);
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-field {
@@ -628,11 +644,13 @@
 .settings-field-label {
   color: var(--ds-label-secondary);
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-field-hint {
   color: var(--ds-label-caption);
   font-size: 11.5px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-input {
@@ -709,6 +727,7 @@
 .settings-switch-label {
   color: var(--ds-label-secondary);
   font-size: 12.5px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-form-actions {
@@ -741,6 +760,7 @@
   font-family: inherit;
   text-align: left;
   transition: background var(--ds-duration-fast) var(--ds-ease), border-color var(--ds-duration-fast) var(--ds-ease);
+  font-weight: var(--ds-weight-medium);
 }
 
 .settings-model-pick:hover:not(:disabled) {

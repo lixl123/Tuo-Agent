@@ -210,3 +210,122 @@ export async function listProjectDirectory(
 
   return { path: target.relative, entries }
 }
+
+const SEARCH_DEFAULT_LIMIT = 100
+const SEARCH_MAX_LIMIT = 200
+const SEARCH_MAX_ENTRIES = 30_000
+const SEARCH_MAX_DEPTH = 16
+
+/**
+ * Rank a relative path against a `@` mention query. Lower is better; `null`
+ * means no match. Exact and prefix matches on the file name win over substring
+ * and fuzzy subsequence matches on the whole path.
+ */
+function scorePathMatch(relativePath: string, query: string): number | null {
+  const lowerPath = relativePath.toLowerCase()
+  const lowerQuery = query.toLowerCase()
+  const slash = lowerPath.lastIndexOf('/')
+  const base = slash >= 0 ? lowerPath.slice(slash + 1) : lowerPath
+
+  if (base === lowerQuery) return 0
+  if (base.startsWith(lowerQuery)) return 1
+  if (lowerPath.startsWith(lowerQuery)) return 2
+  if (base.includes(lowerQuery)) return 3
+  if (lowerPath.includes(lowerQuery)) return 4
+
+  let index = 0
+  for (const char of lowerPath) {
+    if (char === lowerQuery[index]) index += 1
+    if (index === lowerQuery.length) break
+  }
+  return index === lowerQuery.length ? 5 : null
+}
+
+/**
+ * Search every file inside a project root by path. Noise folders (`.git`,
+ * `node_modules`, ...) and symlinks are skipped, so the walk never leaves the
+ * project folder or follows cycles. The walk is bounded, and the best matches
+ * are returned up to `limit`.
+ */
+export async function searchProjectFiles(
+  root: string,
+  query = '',
+  limit = SEARCH_DEFAULT_LIMIT
+): Promise<{ entries: FileNode[]; truncated: boolean }> {
+  const target = await resolveInsideRoot(root, '')
+  const trimmedQuery = typeof query === 'string' ? query.trim() : ''
+  const maxResults = Math.min(
+    SEARCH_MAX_LIMIT,
+    Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : SEARCH_DEFAULT_LIMIT)
+  )
+
+  const files: string[] = []
+  let visited = 0
+  let hitBudget = false
+  const queue: Array<{ abs: string; rel: string; depth: number }> = [
+    { abs: target.targetReal, rel: '', depth: 0 }
+  ]
+
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    let dirents
+    try {
+      dirents = await fs.readdir(current.abs, { withFileTypes: true })
+    } catch {
+      // Unreadable subfolders are skipped; the caller still gets the rest.
+      continue
+    }
+
+    for (const entry of dirents) {
+      if (NOISE_NAMES.has(entry.name)) continue
+      if (entry.isSymbolicLink()) continue
+
+      visited += 1
+      if (visited > SEARCH_MAX_ENTRIES) {
+        hitBudget = true
+        break
+      }
+
+      const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (current.depth < SEARCH_MAX_DEPTH) {
+          queue.push({ abs: path.join(current.abs, entry.name), rel, depth: current.depth + 1 })
+        }
+      } else if (entry.isFile()) {
+        files.push(rel)
+      }
+    }
+    if (hitBudget) break
+  }
+
+  const matched: Array<{ path: string; score: number }> = []
+  for (const filePath of files) {
+    if (!trimmedQuery) {
+      matched.push({ path: filePath, score: 0 })
+      continue
+    }
+    const score = scorePathMatch(filePath, trimmedQuery)
+    if (score !== null) matched.push({ path: filePath, score })
+  }
+
+  matched.sort((left, right) => {
+    if (left.score !== right.score) return left.score - right.score
+    const leftDepth = left.path.split('/').length
+    const rightDepth = right.path.split('/').length
+    if (leftDepth !== rightDepth) return leftDepth - rightDepth
+    if (left.path.length !== right.path.length) return left.path.length - right.path.length
+    return left.path < right.path ? -1 : left.path > right.path ? 1 : 0
+  })
+
+  const selected = matched.slice(0, maxResults)
+  const entries: FileNode[] = selected.map(({ path: relativePath }) => {
+    const slash = relativePath.lastIndexOf('/')
+    const name = slash >= 0 ? relativePath.slice(slash + 1) : relativePath
+    const extension = path.extname(name)
+    const node: FileNode = { name, path: relativePath, kind: 'file' }
+    if (extension) node.extension = extension.slice(1).toLowerCase()
+    return node
+  })
+
+  return { entries, truncated: hitBudget || matched.length > maxResults }
+}

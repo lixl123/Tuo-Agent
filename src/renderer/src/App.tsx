@@ -305,11 +305,6 @@ export default function App(): React.JSX.Element {
             ) : null}
           </div>
           <div className="top-strip-right">
-            {!showHome && activeChat.running ? (
-              <button type="button" className="strip-button danger" onClick={abort}>
-                {t('strip.stop')}
-              </button>
-            ) : null}
             {!filePaneOpen ? (
               <button
                 type="button"
@@ -397,6 +392,7 @@ export default function App(): React.JSX.Element {
                   onOpenProjects={() => setView('home')}
                   onOpenSettings={() => setSettingsOpen(true)}
                   sessionId={state.activeSessionId}
+                  projectId={activeProject?.id ?? null}
                   projectName={activeProject?.name ?? null}
                   running={activeChat.running}
                   model={activeChat.model}

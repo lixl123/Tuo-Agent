@@ -9,11 +9,14 @@ import {
   type CustomProvider,
   type FileListRequest,
   type FileListResult,
+  type FileSearchRequest,
+  type FileSearchResult,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type ModelOption,
   type PromptRequest,
   type ProviderModelInfo,
+  type SkillOption,
   type UpdateInfo,
   type WorkspaceEvent
 } from '../shared/protocol.js'
@@ -52,6 +55,9 @@ const bridge = {
   listProjectFiles(request: FileListRequest): Promise<FileListResult> {
     return ipcRenderer.invoke(IPC.listProjectFiles, request)
   },
+  searchProjectFiles(request: FileSearchRequest): Promise<FileSearchResult> {
+    return ipcRenderer.invoke(IPC.searchProjectFiles, request)
+  },
   prompt(sessionId: string, request: PromptRequest): Promise<void> {
     return ipcRenderer.invoke(IPC.prompt, sessionId, request)
   },
@@ -60,6 +66,9 @@ const bridge = {
   },
   getState(sessionId?: string): Promise<AgentState> {
     return ipcRenderer.invoke(IPC.state, sessionId)
+  },
+  listSkills(sessionId: string): Promise<SkillOption[]> {
+    return ipcRenderer.invoke(IPC.listSkills, sessionId)
   },
   setModel(sessionId: string, provider: string, modelId: string): Promise<void> {
     return ipcRenderer.invoke(IPC.setModel, sessionId, provider, modelId)

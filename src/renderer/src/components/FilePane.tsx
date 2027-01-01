@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FileErrorCode, FileNode, Project } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
+import { FileTypeIcon } from './FileTypeIcon.js'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -46,21 +47,6 @@ function FolderIcon(): React.JSX.Element {
         stroke="currentColor"
         strokeWidth="1.2"
       />
-    </svg>
-  )
-}
-
-function FileIcon(): React.JSX.Element {
-  return (
-    <svg className="file-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-      <path
-        d="M3.5 2.2h5.4l3.6 3.6v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      <path d="M8.9 2.2v3.6h3.6" fill="none" stroke="currentColor" strokeWidth="1.2" />
     </svg>
   )
 }
@@ -262,7 +248,7 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
       return (
         <div className="file-row file-row-file" key={node.path} style={{ paddingLeft: indent }}>
           <span className="file-chevron-spacer" />
-          <FileIcon />
+          <FileTypeIcon extension={node.extension} />
           <span className="file-name truncate" title={node.name}>
             {node.name}
           </span>

@@ -10,6 +10,7 @@ import {
   type AddCustomModelRequest,
   type AppInfo,
   type FileListRequest,
+  type FileSearchRequest,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type PromptRequest,
@@ -173,10 +174,18 @@ function registerIpc(): void {
     return workspace.listProjectFiles(request)
   })
 
+  ipcMain.handle(IPC.searchProjectFiles, async (_event, request: FileSearchRequest) => {
+    return workspace.searchProjectFiles(request)
+  })
+
   // --- agent sessions ------------------------------------------------
   ipcMain.handle(IPC.prompt, async (_event, sessionId: string, request: PromptRequest) => {
     await workspace.prompt(sessionId, request ?? { text: '' })
   })
+
+  ipcMain.handle(IPC.listSkills, async (_event, sessionId: string) =>
+    workspace.listSkills(sessionId)
+  )
 
   ipcMain.handle(IPC.abort, async (_event, sessionId: string) => {
     await workspace.abort(sessionId)

@@ -33,7 +33,9 @@ src/
     Sidebar.tsx          左侧导航（项目分组、会话列表、插件入口）
     ProjectHome.tsx      首页项目概览与空状态入口
     FilePane.tsx         右侧当前项目文件树（懒加载、刷新、可折叠/拖动）
-    Composer.tsx         DSH 风格输入卡片（附件行 + 输入行 + 发送按钮）
+    Composer.tsx         DSH 风格输入卡片（附件行 + 输入行 + 发送按钮 + `/` 与 `@` 建议菜单）
+    composer-triggers.ts 输入框触发解析、补全插入与技能过滤（纯函数）
+    i18n/composer.ts     建议菜单语言包（特性命名空间）
     Hero.tsx             空状态首屏与建议 chips
     ProcessRow.tsx       工具调用步骤行（状态点、参数摘要、输出展开）
     ReasoningRow.tsx     可折叠 thinking 行（流式时右侧渐隐）
@@ -47,7 +49,8 @@ src/
     i18n/index.tsx       I18nProvider / useI18n / useNamespace
 scripts/smoke-test.mjs   不开 UI 的冒烟测试
 scripts/verify-features.mjs  验证模型切换与图片附件（真实调用 pi）
-scripts/verify-projects.mjs  项目存储 / 多会话路由 / 文件路径校验的无头验证
+scripts/verify-projects.mjs  项目存储 / 多会话路由 / 文件路径校验 / 文件搜索的无头验证
+scripts/verify-composer.mjs  输入框 `/` 技能与 `@` 文件触发逻辑的无头验证
 scripts/verify-ui.mjs    基于 CDP 的真实界面冒烟（先 npm run build）
 ```
 
@@ -82,6 +85,17 @@ scripts/verify-ui.mjs    基于 CDP 的真实界面冒烟（先 npm run build）
 - **送达模型**：主进程把 dataURL 还原为 pi 的 `ImageContent`（base64），通过
   `session.prompt(text, { images })` 交给模型。
 
+## 输入框技能与文件引用
+
+输入卡片支持两个建议菜单，↑↓ 选择、Enter/Tab 插入、Esc 关闭：
+
+- **`/` 技能菜单**：在消息开头输入 `/` 打开，列出当前会话已加载的技能（`agent:list-skills`
+  读取 pi `resourceLoader.getSkills()`，与 pi 展开 `/skill:name` 用的是同一份列表），继续输入可
+  按名称/描述过滤。选中后插入 `/skill:<name> `，发送时由 pi 展开为完整技能说明。
+- **`@` 项目文件**：在文本开头或空白后输入 `@` 打开，按路径搜索当前项目文件
+  （`files:search`，主进程遍历时跳过 `.git` / `node_modules` 等噪音目录与符号链接）。选中后
+  插入 `@<相对路径> `，模型可据此用文件工具读取；`@` 前必须是空白或行首，因此邮箱不会误触发。
+
 ## 视觉设计（对齐 DeepSeek Harness）
 
 页面样式直接取自 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)
@@ -111,6 +125,7 @@ npm run preview      # 预览构建产物
 npm run typecheck    # 主进程 + 渲染进程类型检查
 npm run package:win  # 打包 Windows 安装包（electron-builder）
 node scripts/verify-projects.mjs  # 无头验证新逻辑（无需 API Key）
+node scripts/verify-composer.mjs  # 无头验证 `/` 与 `@` 触发逻辑
 node scripts/verify-ui.mjs        # 界面冒烟（隔离的临时 userData，不触碰真实项目）
 ```
 
@@ -155,7 +170,8 @@ node scripts/smoke-test.mjs "用一句话介绍自己"
 | `HR_USER_DATA=/tmp/...` | 临时改写 userData 目录，供自动化冒烟测试隔离使用 |
 | `REMOTE_DEBUGGING_PORT=9222` | 暴露渲染进程 CDP（检查/截图界面） |
 | `npm run verify:features` | 验证模型列表、模型切换、思考等级与图片附件（真实调用 pi） |
-| `node scripts/verify-projects.mjs` | 无头验证项目存储、多会话路由与文件路径校验 |
+| `node scripts/verify-projects.mjs` | 无头验证项目存储、多会话路由、文件路径校验与文件搜索 |
+| `node scripts/verify-composer.mjs` | 无头验证输入框 `/` 技能与 `@` 文件触发逻辑 |
 | `node scripts/verify-ui.mjs` | 真实界面冒烟（先构建，使用临时 userData） |
 
 ## 下一步可扩展方向

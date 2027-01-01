@@ -4,7 +4,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
+  padding: 10px 12px 0;
   overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--ds-scroll-thumb) transparent;
@@ -64,6 +64,7 @@
   max-width: 120px;
   color: var(--ds-label-secondary);
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
   line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -73,6 +74,7 @@
 .img-att-size {
   color: var(--ds-label-caption);
   font-size: 11px;
+  font-weight: var(--ds-weight-medium);
   line-height: 14px;
 }
 
@@ -208,19 +210,15 @@
 .img-drop-sub {
   color: var(--ds-label-tertiary);
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
 }
 
 .img-att-notice {
   padding: 0 12px;
   color: var(--ds-red-400);
   font-size: 12px;
+  font-weight: var(--ds-weight-medium);
   line-height: 18px;
-}
-
-.composer-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 
 .composer-add-image {
