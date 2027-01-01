@@ -8,7 +8,7 @@
   border: 0.5px solid var(--ds-border-l2);
   border-radius: var(--ds-radius-lg);
   background: var(--ds-bg-menu);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--ds-elevation-soft);
   user-select: none;
 }
 

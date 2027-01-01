@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { FileNode } from '../../../shared/protocol.js'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { FileNode, FilePathResult } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
 import './FileContextMenu.css'
@@ -19,6 +19,21 @@ interface MenuItem {
 }
 
 /**
+ * Run one file action in the main process. The renderer shows no toast, so a
+ * failure — a file that vanished between the listing and the right-click,
+ * for example — is only logged.
+ */
+function runAction(action: Promise<FilePathResult>): void {
+  void action
+    .then((result) => {
+      if (!result.ok) console.warn('[file-menu]', result.error ?? 'unknown')
+    })
+    .catch((error: unknown) => {
+      console.warn('[file-menu]', error)
+    })
+}
+
+/**
  * The right-click menu of one file pane row. It is drawn by the renderer so
  * it can follow the app theme and the UI language; every action itself is
  * executed by the main process, which validates the path first.
@@ -29,6 +44,7 @@ export function FileContextMenu(props: FileContextMenuProps): React.JSX.Element 
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [coords, setCoords] = useState(position)
   const [activeIndex, setActiveIndex] = useState(-1)
+  const positionRef = useRef(position)
 
   const items: MenuItem[] = useMemo(() => {
     const list: MenuItem[] = []
@@ -36,43 +52,58 @@ export function FileContextMenu(props: FileContextMenuProps): React.JSX.Element 
       list.push({
         id: 'reveal',
         label: t('menu.reveal'),
-        run: () => void window.agent.showInFolder({ projectId, path: node.path })
+        run: () => runAction(window.agent.showInFolder({ projectId, path: node.path }))
       })
       list.push({
         id: 'openDefault',
         label: t('menu.openDefault'),
-        run: () => void window.agent.openWithDefault({ projectId, path: node.path })
+        run: () => runAction(window.agent.openWithDefault({ projectId, path: node.path }))
       })
     } else {
       list.push({
         id: 'openFolder',
         label: t('menu.openFolder'),
-        run: () => void window.agent.showInFolder({ projectId, path: node.path })
+        run: () => runAction(window.agent.showInFolder({ projectId, path: node.path }))
       })
     }
     list.push({
       id: 'copyAbsolute',
       label: t('menu.copyAbsolute'),
-      run: () => void window.agent.copyPath({ projectId, path: node.path, form: 'absolute' })
+      run: () => runAction(window.agent.copyPath({ projectId, path: node.path, form: 'absolute' }))
     })
     list.push({
       id: 'copyRelative',
       label: t('menu.copyRelative'),
-      run: () => void window.agent.copyPath({ projectId, path: node.path, form: 'relative' })
+      run: () => runAction(window.agent.copyPath({ projectId, path: node.path, form: 'relative' }))
     })
     return list
   }, [projectId, node.kind, node.path, t])
 
   // Keep the menu inside the viewport when it is opened near an edge.
-  useLayoutEffect(() => {
+  const clampToViewport = useCallback((): void => {
     const element = menuRef.current
     if (!element) return
     const rect = element.getBoundingClientRect()
-    setCoords({
-      x: Math.max(8, Math.min(position.x, window.innerWidth - rect.width - 8)),
-      y: Math.max(8, Math.min(position.y, window.innerHeight - rect.height - 8))
-    })
-  }, [position])
+    const next = {
+      x: Math.max(8, Math.min(positionRef.current.x, window.innerWidth - rect.width - 8)),
+      y: Math.max(8, Math.min(positionRef.current.y, window.innerHeight - rect.height - 8))
+    }
+    // Only a real change updates the state, so a re-render of the parent
+    // does not trigger another render of the menu.
+    setCoords((previous) => (previous.x === next.x && previous.y === next.y ? previous : next))
+  }, [])
+
+  const { x, y } = position
+  useLayoutEffect(() => {
+    positionRef.current = { x, y }
+    clampToViewport()
+  }, [x, y, clampToViewport])
+
+  // A resized window can leave the menu outside of it, so clamp it again.
+  useEffect(() => {
+    window.addEventListener('resize', clampToViewport)
+    return () => window.removeEventListener('resize', clampToViewport)
+  }, [clampToViewport])
 
   // Close on Escape, on a click outside the menu, on scroll and on blur. The
   // key handler runs in the capture phase and stops the event, so the
@@ -93,7 +124,10 @@ export function FileContextMenu(props: FileContextMenuProps): React.JSX.Element 
       if (event.key === 'ArrowUp') {
         event.preventDefault()
         event.stopPropagation()
-        setActiveIndex((index) => (index - 1 + items.length) % items.length)
+        // With nothing highlighted, "up" starts at the last item.
+        setActiveIndex((index) =>
+          index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length
+        )
         return
       }
       if (event.key === 'Enter' && activeIndex >= 0) {
@@ -132,6 +166,7 @@ export function FileContextMenu(props: FileContextMenuProps): React.JSX.Element 
       role="menu"
       aria-label={t('menu.title')}
       style={{ left: `${coords.x}px`, top: `${coords.y}px` }}
+      onContextMenu={(event) => event.preventDefault()}
     >
       <div className="file-context-menu-title">{node.name}</div>
       {items.map((item, index) => (

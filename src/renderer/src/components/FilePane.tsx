@@ -367,6 +367,7 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
 
       {menu && project && menu.projectId === project.id ? (
         <FileContextMenu
+          key={menu.node.path}
           projectId={project.id}
           node={menu.node}
           position={{ x: menu.x, y: menu.y }}

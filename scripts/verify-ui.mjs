@@ -62,6 +62,18 @@ function check(condition, label) {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** Wait until the clipboard holds the expected text (macOS only). */
+async function waitForClipboard(expected, timeoutMs = 5000) {
+  const started = Date.now()
+  let last = ''
+  while (Date.now() - started < timeoutMs) {
+    last = execFileSync('pbpaste', { encoding: 'utf8' }).trim()
+    if (last === expected) return last
+    await sleep(120)
+  }
+  return last
+}
+
 const electronBin =
   process.platform === 'darwin'
     ? path.join(repoRoot, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')
@@ -410,6 +422,75 @@ async function main() {
   )
   await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
   await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the edge menu')
+
+  console.log('\nContext menu actions and close paths')
+  const openFileMenu = `(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))
+    const rect = row.getBoundingClientRect()
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + 8, clientY: rect.top + 4 }))
+  })()`
+
+  // Clicking the item itself must reach the bridge. The copy action is the
+  // safe one to click: the open actions would launch other applications.
+  await cdp.eval(openFileMenu)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens for the copy action')
+  if (process.platform === 'darwin') {
+    execFileSync('pbcopy', { input: 'tuo-ui-sentinel' })
+  }
+  await cdp.eval(`(() => {
+    const item = [...document.querySelectorAll('.file-context-menu-item')].find((e) => e.textContent.includes('Copy Relative Path'))
+    item.click()
+  })()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'the menu closes after an action')
+  if (process.platform === 'darwin') {
+    const pastedFromMenu = await waitForClipboard('src/app.ts')
+    check(pastedFromMenu === 'src/app.ts', `the menu item copies the project-relative path (${pastedFromMenu})`)
+  }
+
+  await cdp.eval(openFileMenu)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu reopens')
+  await cdp.eval(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'an outside click closes the context menu')
+
+  await cdp.eval(openFileMenu)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu reopens for the scroll check')
+  await cdp.eval(`(() => {
+    const scroller = document.querySelector('.file-pane-body')
+    scroller.scrollTop += 200
+    scroller.dispatchEvent(new Event('scroll'))
+  })()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'scrolling the file tree closes the context menu')
+
+  await cdp.eval(openFileMenu)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu reopens for the blur check')
+  await cdp.eval(`window.dispatchEvent(new Event('blur'))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'the window blur closes the context menu')
+
+  // A smaller window must not leave the menu hanging outside of it.
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: window.innerWidth - 2, clientY: window.innerHeight - 2 }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens for the resize check')
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 900,
+    height: 600,
+    deviceScaleFactor: 1,
+    mobile: false
+  })
+  await sleep(300)
+  const resizedMenu = await cdp.eval(`(() => {
+    const rect = document.querySelector('.file-context-menu')?.getBoundingClientRect()
+    return { right: rect?.right ?? 0, bottom: rect?.bottom ?? 0, width: window.innerWidth, height: window.innerHeight }
+  })()`)
+  check(
+    resizedMenu.right > 0 && resizedMenu.right <= resizedMenu.width && resizedMenu.bottom <= resizedMenu.height,
+    `the context menu stays inside the window after a resize (${resizedMenu.right} <= ${resizedMenu.width})`
+  )
+  await cdp.send('Emulation.clearDeviceMetricsOverride')
+  await sleep(200)
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the menu after the resize check')
 
   console.log('\nRefresh and collapse file pane')
   await cdp.eval(`document.querySelector('.file-pane-actions .icon-button').click()`)
