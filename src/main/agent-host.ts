@@ -5,20 +5,14 @@ import {
   type AgentSessionEvent
 } from '@earendil-works/pi-coding-agent'
 import type {
-  AddCustomModelRequest,
   AgentState,
   AgentUiEvent,
-  CustomProvider,
   ImageAttachment,
-  ListProviderModelsRequest,
   MessageRole,
-  ModelOption,
-  ProviderModelInfo,
   QueueBehavior,
   UsageInfo
 } from '../shared/protocol'
-import { CustomProviderStore, findPreset, toPiProviderConfig } from './custom-providers.js'
-import { fetchProviderModels } from './provider-models.js'
+import { CustomProviderStore, toPiProviderConfig } from './custom-providers.js'
 
 type Listener = (event: AgentUiEvent) => void
 
@@ -125,6 +119,8 @@ export class AgentHost {
   private modelRuntime: ModelRuntime | null = null
   /** Message from pi when it could not pick a model on its own. */
   private modelFallback: string | null = null
+  /** Providers currently registered with the session's model runtime. */
+  private readonly registeredProviderIds = new Set<string>()
 
   constructor(options: { configDir: () => string }) {
     this.customProviders = new CustomProviderStore(options.configDir)
@@ -172,8 +168,8 @@ export class AgentHost {
         allowModelNetwork: false
       })
       this.modelRuntime = modelRuntime
-
-      await this.registerCustomProviders(modelRuntime)
+      this.registeredProviderIds.clear()
+      await this.refreshProviders()
 
       const { session, modelFallbackMessage } = await createAgentSession({ cwd, modelRuntime })
       this.session = session
@@ -206,6 +202,7 @@ export class AgentHost {
     const session = this.session
     this.session = null
     this.running = false
+    this.registeredProviderIds.clear()
     if (session) {
       try {
         await session.abort()
@@ -308,44 +305,33 @@ export class AgentHost {
   }
 
   /**
-   * The models the user added themselves. Models that come from the local pi
-   * configuration are deliberately left out: the settings dialog only offers
-   * what the user configured in this app.
+   * Reload the user-added providers from the app's own config and sync them
+   * with this session's model runtime. Called on every start and whenever
+   * another session adds or removes a model.
    */
-  async listModels(): Promise<ModelOption[]> {
-    try {
-      const providers = await this.listCustomProviders()
-      const models: ModelOption[] = []
-      for (const provider of providers) {
-        for (const model of provider.models) {
-          models.push({
-            provider: provider.id,
-            id: model.id,
-            name: model.name,
-            thinking: model.reasoning,
-            contextWindow: model.contextWindow,
-            providerLabel: provider.name
-          })
-        }
-      }
-      return models
-    } catch (error) {
-      this.emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-      return []
-    }
-  }
-
-  /**
-   * Register every user-added provider with the given runtime. The providers
-   * live in the app's own config, so they have to be registered with every
-   * fresh runtime.
-   */
-  private async registerCustomProviders(runtime: ModelRuntime): Promise<void> {
+  async refreshProviders(): Promise<void> {
+    const runtime = this.modelRuntime
+    if (!runtime) return
     const stored = await this.customProviders.load()
+    const wanted = new Set(
+      stored.filter((provider) => provider.models.length > 0).map((provider) => provider.id)
+    )
+
+    for (const providerId of [...this.registeredProviderIds]) {
+      if (wanted.has(providerId)) continue
+      try {
+        runtime.unregisterProvider(providerId)
+      } catch (error) {
+        console.error('[agent] could not unregister provider', providerId, error)
+      }
+      this.registeredProviderIds.delete(providerId)
+    }
+
     for (const provider of stored) {
       if (provider.models.length === 0) continue
       try {
         runtime.registerProvider(provider.id, toPiProviderConfig(provider) as any)
+        this.registeredProviderIds.add(provider.id)
       } catch (error) {
         console.error('[agent] could not register provider', provider.id, error)
       }
@@ -369,7 +355,7 @@ export class AgentHost {
     const runtime = this.modelRuntime
     if (!runtime) return
 
-    const providers = await this.listCustomProviders()
+    const providers = CustomProviderStore.toPublic(await this.customProviders.load())
     const current = this.activeModelKey()
     const isOwnModel = (providerId: string, modelId: string): boolean =>
       providers.some(
@@ -409,101 +395,12 @@ export class AgentHost {
   }
 
   /**
-   * Ask a provider which models it offers. The API key is either the one the
-   * user just typed or the one stored in the app's own config; it never goes
-   * back to the renderer.
+   * Re-run model selection for this session and push the resulting state to
+   * the UI. Used after providers are added or removed in any session.
    */
-  async listProviderModels(request: ListProviderModelsRequest): Promise<ProviderModelInfo[]> {
-    const preset = findPreset(request?.preset ?? '')
-    if (!preset) {
-      throw new Error(`Unknown provider preset: ${request?.preset ?? ''}`)
-    }
-
-    const baseUrl = request.baseUrl?.trim() || preset.baseUrl
-    const stored = await this.customProviders.load()
-    const provider = stored.find((entry) => entry.id === preset.providerId)
-    const apiKey = request.apiKey?.trim() || provider?.apiKey || ''
-    if (!apiKey) {
-      throw new Error('An API key is required to list the models of a provider.')
-    }
-
-    return fetchProviderModels({ baseUrl, apiKey })
-  }
-
-  /** Providers the user added themselves, without their API keys. */
-  async listCustomProviders(): Promise<CustomProvider[]> {
-    return CustomProviderStore.toPublic(await this.customProviders.load())
-  }
-
-  /** Add a model to a user-added provider, creating the provider if needed. */
-  async addCustomModel(request: AddCustomModelRequest): Promise<CustomProvider[]> {
-    const preset = findPreset(request?.preset ?? '')
-    if (!preset) {
-      throw new Error(`Unknown provider preset: ${request?.preset ?? ''}`)
-    }
-    const modelId = request.model?.id?.trim()
-    if (!modelId) {
-      throw new Error('A model id is required.')
-    }
-
-    const stored = await this.customProviders.addModel(preset, {
-      baseUrl: request.baseUrl,
-      apiKey: request.apiKey,
-      model: {
-        id: modelId,
-        name: request.model.name,
-        contextWindow: request.model.contextWindow,
-        maxTokens: request.model.maxTokens,
-        reasoning: request.model.reasoning,
-        image: request.model.image
-      }
-    })
-
-    // Make the model usable right away.
-    const provider = stored.find((entry) => entry.id === preset.providerId)
-    const runtime = this.modelRuntime ?? this.session?.modelRuntime
-    if (provider && runtime) {
-      try {
-        runtime.registerProvider(provider.id, toPiProviderConfig(provider) as any)
-      } catch (error) {
-        this.emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-      }
-    }
-
-    // The session may run on the placeholder model because nothing was
-    // available, or on a model from the local pi configuration: the model the
-    // user just added takes over.
-    if (this.session) {
-      await this.preferCustomModel({ providerId: preset.providerId, modelId: request.model.id.trim() })
-      this.emit(this.sessionStateEvent())
-    }
-
-    return CustomProviderStore.toPublic(stored)
-  }
-
-  /** Remove a model from a user-added provider. */
-  async removeCustomModel(providerId: string, modelId: string): Promise<CustomProvider[]> {
-    const stored = await this.customProviders.removeModel(providerId, modelId)
-    const runtime = this.modelRuntime ?? this.session?.modelRuntime
-    if (runtime) {
-      try {
-        const provider = stored.find((entry) => entry.id === providerId)
-        if (provider && provider.models.length > 0) {
-          runtime.registerProvider(provider.id, toPiProviderConfig(provider) as any)
-        } else {
-          runtime.unregisterProvider(providerId)
-        }
-      } catch (error) {
-        this.emit({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-      }
-    }
-    // The removed model may have been the running one: fall back to another
-    // model the user added.
-    if (this.session) {
-      await this.preferCustomModel()
-      this.emit(this.sessionStateEvent())
-    }
-    return CustomProviderStore.toPublic(stored)
+  async selectPreferredModel(preferred?: { providerId: string; modelId: string }): Promise<void> {
+    await this.preferCustomModel(preferred)
+    if (this.session) this.emit(this.sessionStateEvent())
   }
 
   /** Switch the session to another model. */

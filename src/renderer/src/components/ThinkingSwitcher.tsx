@@ -5,6 +5,8 @@ import { thinkingStrings } from '../i18n/thinking.js'
 const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export interface ThinkingSwitcherProps {
+  /** Session the picked level applies to. */
+  sessionId: string | null
   /** Thinking level of the active model, as pushed by the session event. */
   currentLevel: string | null
 }
@@ -20,7 +22,7 @@ function levelLabel(level: string, t: (key: string) => string): string {
  * running session right away.
  */
 export function ThinkingSwitcher(props: ThinkingSwitcherProps): React.JSX.Element {
-  const { currentLevel } = props
+  const { sessionId, currentLevel } = props
   const t = useNamespace(thinkingStrings)
   const [open, setOpen] = useState(false)
   const [busyLevel, setBusyLevel] = useState<string | null>(null)
@@ -49,14 +51,14 @@ export function ThinkingSwitcher(props: ThinkingSwitcherProps): React.JSX.Elemen
 
   const selectLevel = useCallback(
     async (level: string): Promise<void> => {
-      if (level === currentLevel || busyLevel !== null) {
+      if (!sessionId || level === currentLevel || busyLevel !== null) {
         setOpen(false)
         return
       }
       setBusyLevel(level)
       setFailed(false)
       try {
-        await window.agent.setThinkingLevel(level)
+        await window.agent.setThinkingLevel(sessionId, level)
         setOpen(false)
       } catch {
         setFailed(true)
@@ -64,7 +66,7 @@ export function ThinkingSwitcher(props: ThinkingSwitcherProps): React.JSX.Elemen
         setBusyLevel(null)
       }
     },
-    [currentLevel, busyLevel]
+    [sessionId, currentLevel, busyLevel]
   )
 
   const label = currentLevel ? levelLabel(currentLevel, t) : '—'
@@ -82,6 +84,7 @@ export function ThinkingSwitcher(props: ThinkingSwitcherProps): React.JSX.Elemen
         title={t('title')}
         aria-haspopup="menu"
         aria-expanded={open}
+        disabled={!sessionId}
       >
         <span className="model-chip-label">{busyLevel ? t('applying') : label}</span>
         <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>

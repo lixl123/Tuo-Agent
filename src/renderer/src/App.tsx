@@ -1,39 +1,92 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { AgentUiEvent, ImageAttachment, QueueBehavior } from '../../shared/protocol.js'
-import { initialState, reducer, type Entry, type MessageEntry } from './state.js'
-import { useI18n } from './i18n/index.js'
+import type {
+  AgentEventEnvelope,
+  AppSnapshot,
+  ImageAttachment,
+  QueueBehavior,
+  WorkspaceEvent
+} from '../../shared/protocol.js'
+import {
+  initialState,
+  initialWorkspaceState,
+  workspaceReducer,
+  type Entry,
+  type MessageEntry
+} from './state.js'
+import { useI18n, useNamespace } from './i18n/index.js'
+import { workspaceStrings } from './i18n/workspace.js'
+import { fileStrings } from './i18n/files.js'
 import { Composer } from './components/Composer.js'
+import { FilePane } from './components/FilePane.js'
 import { Hero } from './components/Hero.js'
 import { Markdown } from './components/Markdown.js'
 import { ProcessRow } from './components/ProcessRow.js'
+import { ProjectHome } from './components/ProjectHome.js'
 import { ReasoningRow } from './components/ReasoningRow.js'
 import { SettingsDialog } from './components/SettingsDialog.js'
 import { Sidebar } from './components/Sidebar.js'
 import { StatsPills } from './components/StatsPills.js'
 
+const FILE_PANE_WIDTH_KEY = 'tuo-agent.file-pane-width'
+const FILE_PANE_MIN = 180
+const FILE_PANE_MAX = 480
+const FILE_PANE_DEFAULT = 280
+
+function readStoredFileWidth(): number {
+  const raw = localStorage.getItem(FILE_PANE_WIDTH_KEY)
+  const value = raw ? Number(raw) : Number.NaN
+  if (!Number.isFinite(value)) return FILE_PANE_DEFAULT
+  return Math.min(FILE_PANE_MAX, Math.max(FILE_PANE_MIN, value))
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 export default function App(): React.JSX.Element {
-  const [state, dispatch] = useReducer(reducer, initialState)
+  const [state, dispatch] = useReducer(workspaceReducer, initialWorkspaceState)
   const { t } = useI18n()
+  const tw = useNamespace(workspaceStrings)
+  const tf = useNamespace(fileStrings)
+
+  const [view, setView] = useState<'home' | 'chat'>('chat')
   const [input, setInput] = useState('')
   const [behavior, setBehavior] = useState<QueueBehavior>('followUp')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [filePaneOpen, setFilePaneOpen] = useState(true)
+  const [fileWidth, setFileWidth] = useState(readStoredFileWidth)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const initializedViewRef = useRef(false)
 
   useEffect(() => {
-    const unsubscribe = window.agent.onEvent((event: AgentUiEvent) => dispatch(event))
-    void window.agent.getState().then((snapshot) => {
-      dispatch({
-        type: 'session',
-        model: snapshot.model,
-        thinkingLevel: snapshot.thinkingLevel,
-        tools: snapshot.tools,
-        cwd: snapshot.cwd
-      })
-      if (snapshot.error) dispatch({ type: 'error', message: snapshot.error })
+    const unsubscribeAgent = window.agent.onEvent((envelope: AgentEventEnvelope) =>
+      dispatch({ type: 'agentEvent', envelope })
+    )
+    const unsubscribeWorkspace = window.agent.onWorkspaceEvent((event: WorkspaceEvent) => {
+      if (event.type === 'snapshot') dispatch({ type: 'snapshot', snapshot: event.snapshot })
     })
-    return unsubscribe
+    void window.agent.getSnapshot().then((snapshot) => {
+      dispatch({ type: 'snapshot', snapshot })
+    })
+    return () => {
+      unsubscribeAgent()
+      unsubscribeWorkspace()
+    }
   }, [])
+
+  // Pick the initial view once the workspace snapshot arrives.
+  useEffect(() => {
+    if (!state.loaded || initializedViewRef.current) return
+    initializedViewRef.current = true
+    setView(state.activeSessionId ? 'chat' : 'home')
+  }, [state.loaded, state.activeSessionId])
+
+  // Removing the last project returns to the project overview.
+  useEffect(() => {
+    if (state.loaded && state.projects.length === 0) setView('home')
+  }, [state.loaded, state.projects.length])
 
   // Dev switch: ?settings=1 opens the settings dialog on startup.
   useEffect(() => {
@@ -43,115 +96,338 @@ export default function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
+    localStorage.setItem(FILE_PANE_WIDTH_KEY, String(fileWidth))
+  }, [fileWidth])
+
+  const activeProject = useMemo(
+    () => state.projects.find((project) => project.id === state.activeProjectId) ?? null,
+    [state.projects, state.activeProjectId]
+  )
+  const activeSession = state.activeSessionId ? state.sessions[state.activeSessionId] : undefined
+  const activeChat = activeSession?.chat ?? initialState
+
+  useEffect(() => {
     const node = scrollRef.current
     if (node) node.scrollTop = node.scrollHeight
-  }, [state.entries])
+  }, [activeChat.entries, state.activeSessionId, view])
+
+  const applySnapshot = useCallback((snapshot: AppSnapshot | null | undefined): void => {
+    if (snapshot) dispatch({ type: 'snapshot', snapshot })
+  }, [])
+
+  const run = useCallback(
+    async (task: () => Promise<AppSnapshot | null | undefined>): Promise<AppSnapshot | null> => {
+      setActionError(null)
+      try {
+        const snapshot = await task()
+        applySnapshot(snapshot)
+        return snapshot ?? null
+      } catch (error) {
+        setActionError(errorMessage(error))
+        return null
+      }
+    },
+    [applySnapshot]
+  )
+
+  const addProject = useCallback((): void => {
+    void run(() => window.agent.pickProjectFolder()).then((snapshot) => {
+      if (snapshot) setView('chat')
+    })
+  }, [run])
+
+  const selectProject = useCallback(
+    (projectId: string): void => {
+      void run(() => window.agent.selectProject(projectId)).then((snapshot) => {
+        if (snapshot) setView('chat')
+      })
+    },
+    [run]
+  )
+
+  const selectSession = useCallback(
+    (sessionId: string): void => {
+      void run(() => window.agent.selectSession(sessionId)).then((snapshot) => {
+        if (snapshot) setView('chat')
+      })
+    },
+    [run]
+  )
+
+  const createSession = useCallback(
+    (projectId: string): void => {
+      void run(() => window.agent.createSession(projectId)).then((snapshot) => {
+        if (snapshot) setView('chat')
+      })
+    },
+    [run]
+  )
+
+  const renameProject = useCallback(
+    (projectId: string, name: string): void => {
+      void run(() => window.agent.renameProject(projectId, name))
+    },
+    [run]
+  )
+
+  const removeProject = useCallback(
+    (projectId: string): void => {
+      void run(() => window.agent.removeProject(projectId))
+    },
+    [run]
+  )
+
+  const renameSession = useCallback(
+    (sessionId: string, title: string): void => {
+      void run(() => window.agent.renameSession(sessionId, title))
+    },
+    [run]
+  )
+
+  const deleteSession = useCallback(
+    (sessionId: string): void => {
+      void run(() => window.agent.deleteSession(sessionId))
+    },
+    [run]
+  )
+
+  const activeSessionId = state.activeSessionId
 
   const send = useCallback(
     (text: string, images: ImageAttachment[]) => {
+      if (!activeSessionId) return
       const trimmed = text.trim()
       if (!trimmed && images.length === 0) return
-      void window.agent.prompt({ text: trimmed, behavior, images })
+      setActionError(null)
+      void window.agent
+        .prompt(activeSessionId, { text: trimmed, behavior, images })
+        .catch((error) => setActionError(errorMessage(error)))
       setInput('')
     },
-    [behavior]
+    [activeSessionId, behavior]
+  )
+
+  const abort = useCallback((): void => {
+    if (activeSessionId) void window.agent.abort(activeSessionId)
+  }, [activeSessionId])
+
+  const startResize = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>): void => {
+      event.preventDefault()
+      const startX = event.clientX
+      const startWidth = fileWidth
+      const onMove = (move: PointerEvent): void => {
+        setFileWidth(
+          Math.min(FILE_PANE_MAX, Math.max(FILE_PANE_MIN, startWidth + startX - move.clientX))
+        )
+      }
+      const onUp = (): void => {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+      }
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    },
+    [fileWidth]
   )
 
   const lastUsage = useMemo(() => {
-    for (let index = state.entries.length - 1; index >= 0; index -= 1) {
-      const entry = state.entries[index]
+    for (let index = activeChat.entries.length - 1; index >= 0; index -= 1) {
+      const entry = activeChat.entries[index]
       if (entry.kind === 'message' && entry.role === 'assistant' && entry.usage) return entry.usage
     }
     return undefined
-  }, [state.entries])
+  }, [activeChat.entries])
 
   const lastDuration = useMemo(() => {
-    for (let index = state.entries.length - 1; index >= 0; index -= 1) {
-      const entry = state.entries[index]
+    for (let index = activeChat.entries.length - 1; index >= 0; index -= 1) {
+      const entry = activeChat.entries[index]
       if (entry.kind === 'message' && entry.role === 'assistant' && entry.durationMs != null) {
         return entry.durationMs
       }
     }
     return undefined
-  }, [state.entries])
+  }, [activeChat.entries])
 
-  const isEmpty = state.entries.length === 0
+  const showHome = !state.loaded || view === 'home' || !activeSession
+  const isEmpty = activeChat.entries.length === 0
 
   return (
-    <div className={`frame ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div
+      className={`frame ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${filePaneOpen ? '' : 'file-collapsed'}`}
+      style={{ '--file-pane-width': `${fileWidth}px` } as React.CSSProperties}
+    >
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed((value) => !value)}
-        workspace={state.cwd}
-        model={state.model}
-        running={state.running}
-        onNewSession={() => void window.agent.newSession()}
-        onPickWorkspace={() => void window.agent.pickWorkspace()}
+        projects={state.projects}
+        sessions={state.sessionOrder
+          .map((id) => state.sessions[id])
+          .filter((session): session is NonNullable<typeof session> => Boolean(session))}
+        activeProjectId={state.activeProjectId}
+        activeSessionId={state.activeSessionId}
+        view={showHome ? 'home' : 'chat'}
+        onHome={() => setView('home')}
+        onAddProject={addProject}
+        onSelectProject={selectProject}
+        onRenameProject={renameProject}
+        onRemoveProject={removeProject}
+        onSelectSession={selectSession}
+        onCreateSession={createSession}
+        onRenameSession={renameSession}
+        onDeleteSession={deleteSession}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <main className="center">
         <header className="top-strip">
           <div className="top-strip-left">
-            <span className={`status-dot ${state.running ? 'running' : state.ready ? 'ready' : ''}`} />
+            <span
+              className={`status-dot ${activeChat.running ? 'running' : activeChat.ready ? 'ready' : ''}`}
+            />
             <span className="top-strip-title">
-              {state.running ? t('strip.working') : state.ready ? t('strip.ready') : t('strip.starting')}
+              {showHome
+                ? tw('nav.projects')
+                : activeChat.running
+                  ? t('strip.working')
+                  : activeChat.ready
+                    ? t('strip.ready')
+                    : t('strip.starting')}
             </span>
-            <span className="top-strip-path truncate" title={state.cwd}>
-              {state.cwd}
-            </span>
+            {!showHome ? (
+              <span
+                className="top-strip-path truncate"
+                title={activeProject?.path ?? activeChat.cwd}
+              >
+                {activeSession?.meta.title || tw('session.untitled')}
+                {activeProject ? ` · ${activeProject.path}` : ''}
+              </span>
+            ) : null}
           </div>
-          {state.running ? (
-            <div className="top-strip-right">
-              <button type="button" className="strip-button danger" onClick={() => void window.agent.abort()}>
+          <div className="top-strip-right">
+            {!showHome && activeChat.running ? (
+              <button type="button" className="strip-button danger" onClick={abort}>
                 {t('strip.stop')}
               </button>
-            </div>
-          ) : null}
+            ) : null}
+            {!filePaneOpen ? (
+              <button
+                type="button"
+                className="strip-button"
+                onClick={() => setFilePaneOpen(true)}
+                title={tf('expand')}
+                aria-label={tf('expand')}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
+                  <path
+                    d="M2 3.2h12v9.6H2zM10 3.2v9.6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {tf('title')}
+              </button>
+            ) : null}
+          </div>
         </header>
 
-        <div className="chat-scroll" ref={scrollRef}>
-          {isEmpty ? (
-            <Hero onPick={(text) => setInput(text)} />
-          ) : (
-            <div className="chat-column">
-              {state.entries.map((entry) => (
-                <EntryView key={entry.id} entry={entry} />
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="composer-area">
-          <div className="composer-inner">
-            <Composer
-              value={input}
-              onChange={setInput}
-              onSubmit={send}
-              onStop={() => void window.agent.abort()}
-              onPickWorkspace={() => void window.agent.pickWorkspace()}
-              onOpenSettings={() => setSettingsOpen(true)}
-              running={state.running}
-              model={state.model}
-              thinkingLevel={state.thinkingLevel}
-              tools={state.tools}
-              workspace={state.cwd}
-              steering={state.steering}
-              followUp={state.followUp}
-              behavior={behavior}
-              onBehaviorChange={setBehavior}
-              hero={isEmpty}
-            />
-            <StatsPills usage={lastUsage} durationMs={lastDuration} running={state.running} />
+        {actionError ? (
+          <div className="action-error" role="alert">
+            <span className="truncate">{tw('error.actionFailed', { reason: actionError })}</span>
+            <button
+              type="button"
+              className="action-error-close"
+              onClick={() => setActionError(null)}
+              aria-label={tw('error.dismiss')}
+              title={tw('error.dismiss')}
+            >
+              ×
+            </button>
           </div>
-        </div>
+        ) : null}
+
+        {!state.loaded ? (
+          <div className="home-scroll">
+            <div className="home-loading">{t('strip.starting')}</div>
+          </div>
+        ) : showHome ? (
+          <ProjectHome
+            projects={state.projects}
+            sessions={state.sessionOrder
+              .map((id) => state.sessions[id])
+              .filter((session): session is NonNullable<typeof session> => Boolean(session))}
+            activeProjectId={state.activeProjectId}
+            activeSessionId={state.activeSessionId}
+            onAddProject={addProject}
+            onOpenProject={selectProject}
+            onOpenSession={selectSession}
+            onCreateSession={createSession}
+            onRenameProject={renameProject}
+            onRemoveProject={removeProject}
+          />
+        ) : (
+          <>
+            {activeProject?.missing ? (
+              <div className="project-missing-banner" role="status">
+                <strong>{tw('banner.missingTitle')}</strong>
+                <span>{tw('banner.missingBody', { path: activeProject.path })}</span>
+              </div>
+            ) : null}
+            <div className="chat-scroll" ref={scrollRef}>
+              {isEmpty ? (
+                <Hero onPick={(text) => setInput(text)} />
+              ) : (
+                <div className="chat-column">
+                  {activeChat.entries.map((entry) => (
+                    <EntryView key={entry.id} entry={entry} />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="composer-area">
+              <div className="composer-inner">
+                <Composer
+                  value={input}
+                  onChange={setInput}
+                  onSubmit={send}
+                  onStop={abort}
+                  onOpenProjects={() => setView('home')}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  sessionId={state.activeSessionId}
+                  projectName={activeProject?.name ?? null}
+                  running={activeChat.running}
+                  model={activeChat.model}
+                  thinkingLevel={activeChat.thinkingLevel}
+                  tools={activeChat.tools}
+                  workspace={activeProject?.path ?? activeChat.cwd}
+                  steering={activeChat.steering}
+                  followUp={activeChat.followUp}
+                  behavior={behavior}
+                  onBehaviorChange={setBehavior}
+                  hero={isEmpty}
+                />
+                <StatsPills usage={lastUsage} durationMs={lastDuration} running={activeChat.running} />
+              </div>
+            </div>
+          </>
+        )}
 
         <SettingsDialog
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
-          currentModel={state.model}
+          sessionId={state.activeSessionId}
+          currentModel={activeChat.model}
         />
       </main>
+
+      <FilePane
+        project={activeProject}
+        onCollapse={() => setFilePaneOpen(false)}
+        onResizeStart={startResize}
+      />
     </div>
   )
 }

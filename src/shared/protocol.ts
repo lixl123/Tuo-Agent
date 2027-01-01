@@ -249,12 +249,97 @@ export interface PromptRequest {
   images?: ImageAttachment[]
 }
 
+/** A project: a local folder the agent can work in. */
+export interface Project {
+  id: string
+  name: string
+  /** Absolute path of the project folder. */
+  path: string
+  createdAt: number
+  updatedAt: number
+  /** True when the folder no longer exists on disk. Computed by main. */
+  missing?: boolean
+}
+
+/** Persisted metadata of one conversation inside a project. */
+export interface SessionMeta {
+  id: string
+  projectId: string
+  /** User-facing title; empty until the first prompt or a rename. */
+  title: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** A session together with its runtime state snapshot. */
+export interface SessionSummary extends SessionMeta {
+  state: AgentState
+}
+
+/** Full state of projects and sessions, used to restore the UI after a reload. */
+export interface AppSnapshot {
+  projects: Project[]
+  sessions: SessionSummary[]
+  activeProjectId: string | null
+  activeSessionId: string | null
+}
+
+/** Agent event tagged with the session (and project) it belongs to. */
+export interface AgentEventEnvelope {
+  sessionId: string
+  projectId: string
+  event: AgentUiEvent
+}
+
+/** Events about the project/session list itself. */
+export type WorkspaceEvent = { type: 'snapshot'; snapshot: AppSnapshot }
+
+/** Reason a directory could not be listed. */
+export type FileErrorCode = 'outside' | 'not_found' | 'denied' | 'not_directory' | 'unreadable'
+
+/** One entry of a project folder, as listed by the file pane. */
+export interface FileNode {
+  name: string
+  /** Path relative to the project root, using `/` separators. */
+  path: string
+  kind: 'file' | 'directory'
+  /** Size in bytes; only set for files. */
+  size?: number
+  /** Lowercase extension without the dot; only set for files that have one. */
+  extension?: string
+  /** True when the entry is a symbolic link. */
+  symlink?: boolean
+}
+
+export interface FileListRequest {
+  projectId: string
+  /** Relative path inside the project; empty or omitted means the root. */
+  path?: string
+}
+
+export interface FileListResult {
+  /** Relative path that was listed. */
+  path: string
+  entries: FileNode[]
+  /** Present when the directory could not be read. */
+  error?: FileErrorCode
+}
+
 export const IPC = {
+  snapshot: 'workspace:snapshot',
+  pickProjectFolder: 'workspace:pick-project-folder',
+  addProject: 'workspace:add-project',
+  removeProject: 'workspace:remove-project',
+  renameProject: 'workspace:rename-project',
+  selectProject: 'workspace:select-project',
+  createSession: 'workspace:create-session',
+  renameSession: 'workspace:rename-session',
+  deleteSession: 'workspace:delete-session',
+  selectSession: 'workspace:select-session',
+  listProjectFiles: 'files:list',
   prompt: 'agent:prompt',
   abort: 'agent:abort',
   state: 'agent:state',
-  newSession: 'agent:new-session',
-  pickWorkspace: 'agent:pick-workspace',
   listModels: 'settings:list-models',
   setModel: 'settings:set-model',
   setThinkingLevel: 'settings:set-thinking-level',
@@ -267,18 +352,34 @@ export const IPC = {
   demoImage: 'settings:demo-image',
   appInfo: 'settings:app-info',
   checkUpdate: 'settings:check-update',
-  event: 'agent:event'
+  event: 'agent:event',
+  workspaceEvent: 'workspace:event'
 } as const
 
 export interface AgentBridge {
-  prompt(request: PromptRequest): Promise<void>
-  abort(): Promise<void>
-  getState(): Promise<AgentState>
-  newSession(): Promise<void>
-  pickWorkspace(): Promise<AgentState>
+  /** Snapshot of all projects, sessions and their runtime state. */
+  getSnapshot(): Promise<AppSnapshot>
+  /** Show the folder picker and add the chosen folder as a project; null when cancelled. */
+  pickProjectFolder(): Promise<AppSnapshot | null>
+  /** Add an existing local folder as a project (used by tests and deep links). */
+  addProject(folderPath: string): Promise<AppSnapshot>
+  removeProject(projectId: string): Promise<AppSnapshot>
+  renameProject(projectId: string, name: string): Promise<AppSnapshot>
+  selectProject(projectId: string): Promise<AppSnapshot>
+  createSession(projectId: string, title?: string): Promise<AppSnapshot>
+  renameSession(sessionId: string, title: string): Promise<AppSnapshot>
+  deleteSession(sessionId: string): Promise<AppSnapshot>
+  selectSession(sessionId: string): Promise<AppSnapshot>
+  /** List one directory of a project; the path is validated inside the project root. */
+  listProjectFiles(request: FileListRequest): Promise<FileListResult>
+
+  prompt(sessionId: string, request: PromptRequest): Promise<void>
+  abort(sessionId: string): Promise<void>
+  /** Runtime state of one session; defaults to the active session. */
+  getState(sessionId?: string): Promise<AgentState>
+  setModel(sessionId: string, provider: string, modelId: string): Promise<void>
+  setThinkingLevel(sessionId: string, level: string): Promise<void>
   listModels(): Promise<ModelOption[]>
-  setModel(provider: string, modelId: string): Promise<void>
-  setThinkingLevel(level: string): Promise<void>
   /** Providers the user added themselves. */
   listCustomProviders(): Promise<CustomProvider[]>
   /** Ask a provider which models it offers. */
@@ -295,5 +396,6 @@ export interface AgentBridge {
   appInfo(): Promise<AppInfo>
   /** Ask GitHub whether a newer release exists. */
   checkUpdate(): Promise<UpdateInfo>
-  onEvent(listener: (event: AgentUiEvent) => void): () => void
+  onEvent(listener: (event: AgentEventEnvelope) => void): () => void
+  onWorkspaceEvent(listener: (event: WorkspaceEvent) => void): () => void
 }

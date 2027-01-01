@@ -11,6 +11,8 @@ interface ModelGroup {
 }
 
 export interface ModelPanelProps {
+  /** Session whose model is switched; null when no session exists. */
+  sessionId: string | null
   /** `provider/id` of the active model, as pushed by the session event. */
   currentModel: string | null
 }
@@ -38,7 +40,7 @@ function formatContextWindow(size: number): string {
  * run the session as a fallback, but they are never offered in this list.
  */
 export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
-  const { currentModel } = props
+  const { sessionId, currentModel } = props
   const t = useNamespace(settingsStrings)
 
   const [models, setModels] = useState<ModelOption[] | null>(null)
@@ -63,7 +65,11 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([window.agent.listModels(), window.agent.listCustomProviders(), window.agent.getState()])
+    void Promise.all([
+      window.agent.listModels(),
+      window.agent.listCustomProviders(),
+      window.agent.getState(sessionId ?? undefined)
+    ])
       .then(([list, customProviders, snapshot]) => {
         if (cancelled) return
         setModels(list)
@@ -77,7 +83,7 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [sessionId])
 
   // Drop optimistic overrides once the authoritative value arrives.
   useEffect(() => setModelOverride(null), [currentModel])
@@ -105,16 +111,16 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
   const selectModel = useCallback(
     (model: ModelOption) => {
       const key = modelKey(model)
-      if (key === activeModelKey || busyModel !== null) return
+      if (!sessionId || key === activeModelKey || busyModel !== null) return
       setBusyModel(key)
       setModelFailed(false)
       window.agent
-        .setModel(model.provider, model.id)
+        .setModel(sessionId, model.provider, model.id)
         .then(() => setModelOverride(key))
         .catch(() => setModelFailed(true))
         .finally(() => setBusyModel(null))
     },
-    [activeModelKey, busyModel]
+    [sessionId, activeModelKey, busyModel]
   )
 
   const addModel = useCallback(
@@ -127,7 +133,7 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
         setFormOpen(false)
         // The new model shows up in the picker right away.
         await loadModels()
-        const snapshot = await window.agent.getState()
+        const snapshot = await window.agent.getState(sessionId ?? undefined)
         setModelFallback(snapshot.modelFallback ?? null)
       } catch (error) {
         setFormError(error instanceof Error ? error.message : t('form.failed'))
@@ -135,7 +141,7 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
         setSaving(false)
       }
     },
-    [loadModels, t]
+    [loadModels, sessionId, t]
   )
 
   const removeModel = useCallback(
@@ -212,7 +218,7 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
                       type="button"
                       className={`settings-model-pick ${isActive ? 'active' : ''}`}
                       onClick={() => selectModel(model)}
-                      disabled={busyModel !== null}
+                      disabled={busyModel !== null || !sessionId}
                       aria-current={isActive ? 'true' : undefined}
                       title={t('model.use', { name: model.name })}
                     >

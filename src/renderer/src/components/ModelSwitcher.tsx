@@ -4,6 +4,8 @@ import { useNamespace } from '../i18n/index.js'
 import { modelStrings } from '../i18n/models.js'
 
 export interface ModelSwitcherProps {
+  /** Session the picked model applies to. */
+  sessionId: string | null
   /** `provider/id` of the active model, as pushed by the session event. */
   currentModel: string | null
   onOpenSettings: () => void
@@ -30,7 +32,7 @@ function modelIdFromKey(key: string): string {
  * this app and switches the running session to the picked one.
  */
 export function ModelSwitcher(props: ModelSwitcherProps): React.JSX.Element {
-  const { currentModel, onOpenSettings } = props
+  const { sessionId, currentModel, onOpenSettings } = props
   const t = useNamespace(modelStrings)
   const [models, setModels] = useState<ModelOption[] | null>(null)
   const [open, setOpen] = useState(false)
@@ -98,14 +100,14 @@ export function ModelSwitcher(props: ModelSwitcherProps): React.JSX.Element {
   const selectModel = useCallback(
     async (model: ModelOption): Promise<void> => {
       const key = modelKey(model)
-      if (key === currentModel || busyKey !== null) {
+      if (!sessionId || key === currentModel || busyKey !== null) {
         setOpen(false)
         return
       }
       setBusyKey(key)
       setFailed(false)
       try {
-        await window.agent.setModel(model.provider, model.id)
+        await window.agent.setModel(sessionId, model.provider, model.id)
         setOpen(false)
       } catch {
         setFailed(true)
@@ -113,7 +115,7 @@ export function ModelSwitcher(props: ModelSwitcherProps): React.JSX.Element {
         setBusyKey(null)
       }
     },
-    [currentModel, busyKey]
+    [sessionId, currentModel, busyKey]
   )
 
   return (
@@ -129,6 +131,7 @@ export function ModelSwitcher(props: ModelSwitcherProps): React.JSX.Element {
         title={t('title')}
         aria-haspopup="menu"
         aria-expanded={open}
+        disabled={!sessionId}
       >
         <span className="model-chip-label">{busyKey ? t('applying') : label}</span>
         <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>

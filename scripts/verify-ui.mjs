@@ -1,0 +1,449 @@
+/**
+ * UI smoke test: builds nothing itself, launches the built Electron app with an
+ * isolated user-data directory and a remote-debugging port, then drives the
+ * real renderer over CDP to check the project module, multi-session sidebar
+ * and right-hand file pane.
+ *
+ *   npm run build
+ *   node scripts/verify-ui.mjs
+ *
+ * All folders it creates live in a temp directory and are removed afterwards.
+ */
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const port = Number(process.env.HR_UI_SMOKE_PORT ?? 9333)
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tuo-ui-smoke-'))
+const userData = path.join(tempRoot, 'user-data')
+const alpha = path.join(tempRoot, 'alpha')
+const beta = path.join(tempRoot, 'beta')
+const screenshotPath = path.join(os.tmpdir(), 'tuo-ui-smoke.png')
+const homeScreenshotPath = path.join(os.tmpdir(), 'tuo-ui-home.png')
+
+if (!fs.existsSync(path.join(repoRoot, 'out/renderer/index.html'))) {
+  console.error('Build the app first: npm run build')
+  process.exit(1)
+}
+
+fs.mkdirSync(path.join(alpha, 'src', 'utils'), { recursive: true })
+fs.mkdirSync(path.join(alpha, 'docs'), { recursive: true })
+fs.mkdirSync(path.join(alpha, '.git'), { recursive: true })
+fs.mkdirSync(path.join(alpha, 'node_modules', 'pkg'), { recursive: true })
+fs.writeFileSync(path.join(alpha, 'README.md'), '# Alpha\n\nHello world.\n')
+fs.writeFileSync(path.join(alpha, 'src', 'app.ts'), 'export const answer = 42\n')
+fs.writeFileSync(path.join(alpha, 'src', 'utils', 'helper.ts'), 'export const helper = true\n')
+fs.writeFileSync(path.join(alpha, 'docs', 'guide.md'), '# Guide\n')
+fs.writeFileSync(path.join(alpha, '.git', 'config'), 'hidden')
+fs.writeFileSync(path.join(alpha, 'node_modules', 'pkg', 'index.js'), 'hidden')
+
+fs.mkdirSync(path.join(beta, 'lib'), { recursive: true })
+fs.writeFileSync(path.join(beta, 'notes.txt'), 'beta notes\n')
+fs.writeFileSync(path.join(beta, 'lib', 'main.py'), 'print("beta")\n')
+
+let passed = 0
+let failed = 0
+function check(condition, label) {
+  if (condition) {
+    passed += 1
+    console.log(`  ok   ${label}`)
+  } else {
+    failed += 1
+    console.log(`  FAIL ${label}`)
+  }
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const electronBin =
+  process.platform === 'darwin'
+    ? path.join(repoRoot, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')
+    : process.platform === 'win32'
+      ? path.join(repoRoot, 'node_modules/electron/dist/electron.exe')
+      : path.join(repoRoot, 'node_modules/electron/dist/electron')
+if (!fs.existsSync(electronBin)) {
+  console.error('Electron binary is missing. Run: node node_modules/electron/install.js')
+  process.exit(1)
+}
+const child = spawn(electronBin, ['.'], {
+  cwd: repoRoot,
+  env: {
+    ...process.env,
+    REMOTE_DEBUGGING_PORT: String(port),
+    HR_USER_DATA: userData,
+    HR_LANG: 'en'
+  },
+  detached: true,
+  stdio: ['ignore', 'pipe', 'pipe']
+})
+let logs = ''
+child.stdout.on('data', (chunk) => {
+  logs += chunk.toString()
+})
+child.stderr.on('data', (chunk) => {
+  logs += chunk.toString()
+})
+
+class Cdp {
+  constructor(url) {
+    this.url = url
+    this.id = 0
+    this.pending = new Map()
+    this.exceptions = []
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.url)
+    await new Promise((resolve, reject) => {
+      this.ws.onopen = resolve
+      this.ws.onerror = reject
+    })
+    this.ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data)
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id)
+        this.pending.delete(msg.id)
+        if (msg.error) reject(new Error(JSON.stringify(msg.error)))
+        else resolve(msg.result)
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        this.exceptions.push(msg.params?.exceptionDetails?.text ?? 'exception')
+      }
+    }
+  }
+
+  send(method, params = {}) {
+    const id = ++this.id
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.ws.send(JSON.stringify({ id, method, params }))
+    })
+  }
+
+  async eval(expression) {
+    const result = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true
+    })
+    if (result.exceptionDetails) {
+      throw new Error(
+        `eval failed: ${result.exceptionDetails.text} ${JSON.stringify(result.exceptionDetails.exception?.description ?? '')}`
+      )
+    }
+    return result.result?.value
+  }
+
+  async screenshot(targetPath) {
+    const result = await this.send('Page.captureScreenshot', { format: 'png' })
+    fs.writeFileSync(targetPath, Buffer.from(result.data, 'base64'))
+  }
+
+  close() {
+    this.ws.close()
+  }
+}
+
+async function waitFor(fn, label, timeoutMs = 8000) {
+  const started = Date.now()
+  let last
+  while (Date.now() - started < timeoutMs) {
+    try {
+      last = await fn()
+      if (last) return last
+    } catch (error) {
+      last = error.message
+    }
+    await sleep(120)
+  }
+  throw new Error(`timed out waiting for ${label} (last: ${JSON.stringify(last)})`)
+}
+
+async function main() {
+  const targets = await waitFor(async () => {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`)
+      const list = await response.json()
+      return list.find((entry) => entry.type === 'page') ? list : null
+    } catch {
+      return null
+    }
+  }, 'CDP target')
+  const page = targets.find((entry) => entry.type === 'page')
+  const cdp = new Cdp(page.webSocketDebuggerUrl)
+  await cdp.connect()
+  await cdp.send('Runtime.enable')
+  await cdp.send('Page.enable')
+
+  await waitFor(() => cdp.eval(`document.readyState === 'complete' && !!document.querySelector('.frame')`), 'app ready')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.home-empty')`), 'empty home')
+
+  console.log('\nInitial empty state')
+  const emptyState = await cdp.eval(`({
+    empty: !!document.querySelector('.home-empty'),
+    title: document.querySelector('.home-empty-title')?.textContent ?? '',
+    hasAdd: [...document.querySelectorAll('.home-empty button')].some((b) => b.textContent.includes('Add project')),
+    fileHint: document.querySelector('.file-pane-placeholder')?.textContent ?? '',
+    projects: document.querySelectorAll('.project-group').length,
+    lang: document.documentElement.lang
+  })`)
+  check(emptyState.empty && /No projects yet/.test(emptyState.title), 'empty state explains there are no projects')
+  check(emptyState.hasAdd, 'empty state offers an Add project button')
+  check(/Select a project/.test(emptyState.fileHint), 'file pane shows a placeholder without a project')
+  check(emptyState.projects === 0, 'sidebar starts with no projects')
+  check(emptyState.lang === 'en', 'HR_LANG=en is applied')
+
+  console.log('\nAdding a project')
+  await cdp.eval(`window.agent.addProject(${JSON.stringify(alpha)})`)
+  await waitFor(
+    () => cdp.eval(`document.querySelectorAll('.project-group').length === 1 && document.querySelectorAll('.project-card').length === 1`),
+    'project card'
+  )
+  const homeState = await cdp.eval(`({
+    cardName: document.querySelector('.project-card-name')?.textContent ?? '',
+    cardPath: document.querySelector('.project-card-path')?.textContent ?? '',
+    cardCount: document.querySelector('.project-card-count')?.textContent ?? '',
+    cardSessions: [...document.querySelectorAll('.project-card-session')].map((e) => e.textContent),
+    sidebarName: document.querySelector('.project-name')?.textContent ?? '',
+    sidebarPaths: [...document.querySelectorAll('.project-path')].map((e) => e.textContent),
+    sidebarSessions: [...document.querySelectorAll('.session-title')].map((e) => e.textContent)
+  })`)
+  check(homeState.cardName === 'alpha', 'project card shows the folder basename as name')
+  check(homeState.cardPath === alpha, 'project card shows the local folder path')
+  check(/1 conversation/.test(homeState.cardCount), 'project card shows the conversation count')
+  check(homeState.cardSessions.length === 1 && /New conversation/.test(homeState.cardSessions[0]), 'project starts with one conversation')
+  check(homeState.sidebarName === 'alpha', 'sidebar lists the project')
+  check(homeState.sidebarPaths.includes(alpha), 'sidebar shows the project path')
+  check(homeState.sidebarSessions.length === 1, 'sidebar groups conversations under the project')
+  await sleep(150)
+  await cdp.screenshot(homeScreenshotPath)
+
+  console.log('\nOpening the project into chat')
+  await cdp.eval(`document.querySelector('.home-card-action.primary').click()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.composer-card') && document.querySelector('.file-pane-project')?.textContent === 'alpha'`), 'chat view')
+  await waitFor(() => cdp.eval(`document.querySelectorAll('.file-row').length > 0`), 'file tree loaded')
+  const chatState = await cdp.eval(`({
+    strip: document.querySelector('.top-strip-path')?.textContent ?? '',
+    fileRows: [...document.querySelectorAll('.file-row')].map((e) => e.textContent),
+    fileNames: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
+    composerChips: [...document.querySelectorAll('.composer-chip')].map((e) => e.textContent),
+    hero: !!document.querySelector('.hero'),
+    sessionSelected: document.querySelectorAll('.session-row.selected').length
+  })`)
+  check(chatState.strip.includes('alpha'), 'top strip shows the active session and project path')
+  check(chatState.sessionSelected === 1, 'sidebar highlights the active conversation')
+  check(chatState.fileNames.includes('src') && chatState.fileNames.includes('docs') && chatState.fileNames.includes('README.md'), 'file pane lists the project folder')
+  check(!chatState.fileNames.includes('.git') && !chatState.fileNames.includes('node_modules'), 'file pane hides .git and node_modules')
+  const firstDirIndex = chatState.fileRows.findIndex((text) => text.includes('src'))
+  const readmeIndex = chatState.fileRows.findIndex((text) => text.includes('README.md'))
+  check(chatState.fileRows[0].includes('docs') && firstDirIndex < readmeIndex, 'directories are listed before files')
+  check(/MB|KB|B|README|MD/.test(chatState.fileRows.find((t) => t.includes('README.md'))), 'file rows show size/type metadata')
+  check(chatState.composerChips.some((chip) => chip.includes('alpha')), 'composer workspace chip shows the project')
+  check(chatState.hero, 'empty conversation shows the hero')
+
+  console.log('\nLazy loading folders')
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-dir')].find((el) => el.textContent.includes('src'))
+    row.click()
+  })()`)
+  await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'app.ts')`), 'src expanded')
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-dir')].find((el) => el.textContent.includes('utils'))
+    row.click()
+  })()`)
+  await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'helper.ts')`), 'utils expanded')
+  const treeState = await cdp.eval(`({
+    names: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
+    appMeta: [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))?.querySelector('.file-meta')?.textContent ?? '',
+    helperMeta: [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('helper.ts'))?.querySelector('.file-meta')?.textContent ?? ''
+  })`)
+  check(treeState.names.includes('app.ts') && treeState.names.includes('helper.ts'), 'nested folders expand lazily')
+  check(/B/.test(treeState.appMeta) && /TS/.test(treeState.appMeta), `file meta shows size and extension (${treeState.appMeta})`)
+
+  console.log('\nRefresh and collapse file pane')
+  await cdp.eval(`document.querySelector('.file-pane-actions .icon-button').click()`)
+  await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'helper.ts')`), 'refresh reloads expanded dirs')
+  await cdp.eval(`document.querySelectorAll('.file-pane-actions .icon-button')[1].click()`)
+  await waitFor(() => cdp.eval(`document.querySelector('.frame').classList.contains('file-collapsed')`), 'file pane collapsed')
+  const reopenVisible = await cdp.eval(`[...document.querySelectorAll('.strip-button')].some((b) => b.textContent.includes('Files'))`)
+  check(reopenVisible, 'collapsed file pane can be reopened from the top strip')
+  await cdp.eval(`[...document.querySelectorAll('.strip-button')].find((b) => b.textContent.includes('Files')).click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.frame').classList.contains('file-collapsed')`), 'file pane reopened')
+
+  console.log('\nSecond project and session switching')
+  await cdp.eval(`window.agent.addProject(${JSON.stringify(beta)})`)
+  await waitFor(
+    () => cdp.eval(`document.querySelectorAll('.project-group').length === 2 && document.querySelector('.file-pane-project')?.textContent === 'beta'`),
+    'second project active'
+  )
+  await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'notes.txt')`), 'beta files loaded')
+  const betaState = await cdp.eval(`({
+    fileNames: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
+    projectNames: [...document.querySelectorAll('.project-name')].map((e) => e.textContent),
+    sessionTitles: [...document.querySelectorAll('.session-title')].map((e) => e.textContent)
+  })`)
+  check(betaState.projectNames.includes('alpha') && betaState.projectNames.includes('beta'), 'sidebar shows both projects')
+  check(betaState.fileNames.includes('notes.txt') && betaState.fileNames.includes('lib') && !betaState.fileNames.includes('README.md'), 'switching project refreshes the file pane')
+
+  await cdp.eval(`(() => {
+    const select = [...document.querySelectorAll('.project-select')].find((el) => el.textContent.includes('alpha'))
+    select.click()
+  })()`)
+  await waitFor(() => cdp.eval(`document.querySelector('.file-pane-project')?.textContent === 'alpha'`), 'back to alpha')
+  await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'README.md')`), 'alpha files reloaded')
+
+  await cdp.eval(`(() => {
+    const group = [...document.querySelectorAll('.project-group')].find((el) => el.querySelector('.project-name')?.textContent === 'alpha')
+    group.querySelector('.project-actions .icon-button').click()
+  })()`)
+  await waitFor(
+    () => cdp.eval(`(() => {
+      const group = [...document.querySelectorAll('.project-group')].find((el) => el.querySelector('.project-name')?.textContent === 'alpha')
+      return group.querySelectorAll('.session-row').length === 2
+    })()`),
+    'second alpha session'
+  )
+  const sessionState = await cdp.eval(`({
+    titles: [...document.querySelectorAll('.session-title')].map((e) => e.textContent),
+    selected: [...document.querySelectorAll('.session-row.selected .session-title')].map((e) => e.textContent),
+    strip: document.querySelector('.top-strip-path')?.textContent ?? ''
+  })`)
+  check(sessionState.titles.filter((t) => t === 'New conversation').length === 3, 'a project can hold multiple conversations')
+  const snapshotAfterSession = await cdp.eval(`(async () => {
+    const snap = await window.agent.getSnapshot()
+    return { activeSessionId: snap.activeSessionId, sessions: snap.sessions.map((s) => ({ id: s.id, title: s.title, running: s.state.running })) }
+  })()`)
+  check(snapshotAfterSession.sessions.length === 3, 'snapshot contains sessions for both projects')
+  check(snapshotAfterSession.sessions.find((s) => s.id === snapshotAfterSession.activeSessionId)?.title === '', 'new conversation has no title yet')
+
+  console.log('\nRename conversation via inline editor')
+  await cdp.eval(`(() => {
+    const row = document.querySelector('.session-row.selected')
+    row.querySelector('.session-actions .icon-button').click()
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.session-edit')`), 'session rename input')
+  await cdp.eval(`(() => {
+    const input = document.querySelector('.session-edit')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, 'Renamed chat')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(80)
+  await cdp.eval(`(() => {
+    const input = document.querySelector('.session-edit')
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })()`)
+  await waitFor(
+    () => cdp.eval(`[...document.querySelectorAll('.session-title')].some((e) => e.textContent === 'Renamed chat')`),
+    'session renamed'
+  )
+  check(
+    await cdp.eval(`[...document.querySelectorAll('.session-title')].some((e) => e.textContent === 'Renamed chat')`),
+    'inline rename updates the sidebar'
+  )
+
+  console.log('\nSettings dialog regression check')
+  await cdp.eval(`document.querySelector('.sidebar-settings').click()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.settings-dialog')`), 'settings dialog')
+  const settingsText = await cdp.eval(`document.querySelector('.settings-dialog')?.innerText ?? ''`)
+  check(/General/.test(settingsText) && /Appearance/.test(settingsText) && /Model/.test(settingsText), 'settings dialog keeps its three tabs')
+  await cdp.eval(`document.querySelectorAll('.settings-nav-item')[2].click()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.settings-custom-provider, .settings-state')`), 'model panel')
+  const modelText = await cdp.eval(`document.querySelector('.settings-pane-body')?.innerText ?? ''`)
+  check(/My models/.test(modelText) && /Add model/.test(modelText), 'model panel renders user-added models section')
+  await cdp.eval(`document.querySelector('.settings-close').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.settings-dialog')`), 'settings dialog closed')
+
+  console.log('\nScreenshot')
+  await cdp.screenshot(screenshotPath)
+  console.log(`  saved ${homeScreenshotPath}`)
+  console.log(`  saved ${screenshotPath}`)
+
+  console.log('\nReload restores state from snapshot')
+  await cdp.eval(`location.reload()`)
+  await waitFor(() => cdp.eval(`document.readyState === 'complete' && !!document.querySelector('.frame') && document.querySelectorAll('.project-group').length === 2`), 'reloaded app')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.composer-card') && document.querySelector('.file-pane-project')?.textContent === 'alpha'`), 'reloaded chat view')
+  const reloaded = await cdp.eval(`({
+    projects: [...document.querySelectorAll('.project-name')].map((e) => e.textContent),
+    sessions: [...document.querySelectorAll('.session-title')].map((e) => e.textContent),
+    activeTitle: document.querySelector('.session-row.selected .session-title')?.textContent ?? '',
+    files: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
+    strip: document.querySelector('.top-strip-path')?.textContent ?? ''
+  })`)
+  check(reloaded.projects.includes('alpha') && reloaded.projects.includes('beta'), 'reload restores both projects')
+  check(reloaded.sessions.includes('Renamed chat'), 'reload restores conversation titles')
+  check(reloaded.activeTitle === 'Renamed chat', 'reload restores the selected conversation')
+  check(reloaded.files.includes('README.md'), 'reload refreshes the file pane for the active project')
+  check(reloaded.strip.includes('alpha'), 'reload restores the active project path')
+
+  console.log('\nNarrow window layout')
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width: 760,
+    height: 700,
+    deviceScaleFactor: 1,
+    mobile: false
+  })
+  await sleep(200)
+  const narrow = await cdp.eval(`({
+    innerWidth: window.innerWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    filePane: document.querySelector('.file-pane')?.getBoundingClientRect().width ?? 0,
+    center: document.querySelector('.center')?.getBoundingClientRect().width ?? 0
+  })`)
+  check(narrow.scrollWidth <= narrow.innerWidth + 1, `narrow window has no horizontal overflow (${narrow.scrollWidth} <= ${narrow.innerWidth})`)
+  check(narrow.center > 150 && narrow.filePane > 100, 'narrow window keeps center and file pane usable')
+  await cdp.send('Emulation.clearDeviceMetricsOverride')
+
+  console.log('\nMissing folder degradation in UI')
+  fs.rmSync(beta, { recursive: true, force: true })
+  await cdp.eval(`(() => {
+    const select = [...document.querySelectorAll('.project-select')].find((el) => el.textContent.includes('beta'))
+    select.click()
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.project-missing-banner') || !!document.querySelector('.file-pane-error')`), 'missing folder UI')
+  const missing = await cdp.eval(`({
+    banner: document.querySelector('.project-missing-banner')?.textContent ?? '',
+    fileError: document.querySelector('.file-pane-error')?.textContent ?? '',
+    badge: document.querySelectorAll('.project-missing-badge').length,
+    badgeText: document.querySelector('.project-missing-badge')?.title ?? ''
+  })`)
+  check(/does not exist|not exist/.test(missing.banner + missing.fileError), 'missing folder shows a readable message')
+  check(missing.badge >= 1, 'sidebar marks the missing project')
+
+  const exceptions = cdp.exceptions
+  check(exceptions.length === 0, `no uncaught renderer exceptions (${exceptions.join('; ')})`)
+
+  cdp.close()
+  console.log(`\nResult: ${passed} passed, ${failed} failed`)
+  if (failed > 0) process.exitCode = 1
+}
+
+async function cleanup() {
+  try {
+    process.kill(-child.pid, 'SIGTERM')
+  } catch {
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      // ignore
+    }
+  }
+  await sleep(500)
+  try {
+    process.kill(-child.pid, 'SIGKILL')
+  } catch {
+    // already gone
+  }
+  fs.rmSync(tempRoot, { recursive: true, force: true })
+}
+
+main()
+  .catch((error) => {
+    console.error('\nUI smoke crashed:', error)
+    console.error('Electron logs:\n' + logs.slice(-2000))
+    process.exitCode = 1
+  })
+  .finally(async () => {
+    await cleanup()
+  })

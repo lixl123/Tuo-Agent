@@ -9,6 +9,8 @@ import './SettingsDialog.css'
 export interface SettingsDialogProps {
   open: boolean
   onClose: () => void
+  /** Session whose model the dialog changes; null when no session exists. */
+  sessionId: string | null
   /** `provider/id` of the active model, as pushed by the session event. */
   currentModel: string | null
 }
@@ -70,7 +72,7 @@ const SECTIONS: SectionDef[] = [
  * selected category's content on the right.
  */
 export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | null {
-  const { open, onClose, currentModel } = props
+  const { open, onClose, sessionId, currentModel } = props
   const t = useNamespace(settingsStrings)
   const [section, setSection] = useState<SettingsSection>('general')
 
@@ -143,7 +145,7 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
             {section === 'general' ? <GeneralPanel /> : null}
             {section === 'appearance' ? <AppearancePanel /> : null}
             {section === 'model' ? (
-              <ModelPanel currentModel={currentModel} />
+              <ModelPanel sessionId={sessionId} currentModel={currentModel} />
             ) : null}
           </div>
         </div>
