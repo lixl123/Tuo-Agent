@@ -265,6 +265,16 @@ export interface WindowState {
   platform: string
 }
 
+/** A downloadable artifact of a GitHub release. */
+export interface UpdateAsset {
+  /** File name of the artifact, e.g. `Tuo-Agent-1.2.0-arm64.dmg`. */
+  name: string
+  /** Direct download URL. */
+  url: string
+  /** Size in bytes; `0` when unknown. */
+  size: number
+}
+
 /** Result of an update check against the GitHub releases. */
 export interface UpdateInfo {
   /** The version currently running. */
@@ -277,7 +287,16 @@ export interface UpdateInfo {
   url: string
   /** Publication date of the newest release. */
   publishedAt: string | null
+  /** The artifact that fits this platform, `null` when the release has none. */
+  asset: UpdateAsset | null
 }
+
+/** Progress of the update download, streamed to the renderer. */
+export type UpdateProgress =
+  | { type: 'progress'; received: number; total: number; percent: number }
+  | { type: 'done'; filePath: string; assetName: string }
+  | { type: 'cancelled' }
+  | { type: 'error'; message: string }
 
 export interface PromptRequest {
   text: string
@@ -454,10 +473,14 @@ export const IPC = {
   demoImage: 'settings:demo-image',
   appInfo: 'settings:app-info',
   checkUpdate: 'settings:check-update',
+  downloadUpdate: 'settings:download-update',
+  cancelUpdateDownload: 'settings:cancel-update-download',
+  installUpdate: 'settings:install-update',
   providerUsage: 'settings:provider-usage',
   windowState: 'window:state',
   event: 'agent:event',
-  workspaceEvent: 'workspace:event'
+  workspaceEvent: 'workspace:event',
+  updateEvent: 'settings:update-event'
 } as const
 
 export interface AgentBridge {
@@ -512,6 +535,14 @@ export interface AgentBridge {
   appInfo(): Promise<AppInfo>
   /** Ask GitHub whether a newer release exists. */
   checkUpdate(): Promise<UpdateInfo>
+  /** Download the release artifact for this platform; progress arrives via `onUpdateEvent`. */
+  downloadUpdate(): Promise<string>
+  /** Stop a running update download. */
+  cancelUpdateDownload(): Promise<boolean>
+  /** Open a downloaded installer with the operating system. */
+  installUpdate(filePath: string): Promise<void>
+  /** Notified while an update is downloaded. */
+  onUpdateEvent(listener: (progress: UpdateProgress) => void): () => void
   /** Remaining quota of the providers that report one. */
   listProviderUsage(): Promise<ProviderUsage[]>
   /** Fullscreen state of the main window. */

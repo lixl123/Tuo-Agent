@@ -22,6 +22,7 @@ import {
   type ProviderUsage,
   type SkillOption,
   type UpdateInfo,
+  type UpdateProgress,
   type WindowState,
   type WorkspaceEvent
 } from '../shared/protocol.js'
@@ -126,6 +127,15 @@ const bridge = {
   checkUpdate(): Promise<UpdateInfo> {
     return ipcRenderer.invoke(IPC.checkUpdate)
   },
+  downloadUpdate(): Promise<string> {
+    return ipcRenderer.invoke(IPC.downloadUpdate)
+  },
+  cancelUpdateDownload(): Promise<boolean> {
+    return ipcRenderer.invoke(IPC.cancelUpdateDownload)
+  },
+  installUpdate(filePath: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.installUpdate, filePath)
+  },
   getWindowState(): Promise<WindowState> {
     return ipcRenderer.invoke(IPC.windowState)
   },
@@ -133,6 +143,12 @@ const bridge = {
     const handler = (_e: Electron.IpcRendererEvent, state: WindowState): void => listener(state)
     ipcRenderer.on(IPC.windowState, handler)
     return () => ipcRenderer.removeListener(IPC.windowState, handler)
+  },
+  onUpdateEvent(listener: (progress: UpdateProgress) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, progress: UpdateProgress): void =>
+      listener(progress)
+    ipcRenderer.on(IPC.updateEvent, handler)
+    return () => ipcRenderer.removeListener(IPC.updateEvent, handler)
   },
   onEvent(listener: (event: AgentEventEnvelope) => void): () => void {
     const handler = (_e: Electron.IpcRendererEvent, event: AgentEventEnvelope): void =>

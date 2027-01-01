@@ -30,6 +30,7 @@ npm run verify:features  # model list/switch/thinking + image attachment, real p
 node scripts/verify-projects.mjs  # headless project store / multi-session routing / file-path & search checks
 node scripts/verify-composer.mjs  # headless `/` skill and `@` file trigger checks
 npm run verify:usage       # headless provider quota parsing checks
+npm run verify:update      # headless update checks (version compare, asset pick, download)
 node scripts/verify-ui.mjs        # CDP UI smoke (run `npm run build` first; temp user-data dir)
 npm run icons            # regenerate build/icon.{png,ico,icns} + renderer logo assets
 npm run icons:patch-dev  # re-apply name/icon to the local Electron.app (macOS)
@@ -217,6 +218,20 @@ rendered until the first answer arrives, and a provider without a stored key is 
 the sidebar stays unchanged for users who did not set one up. The parsing is covered by
 `npm run verify:usage`.
 
+### App updates
+
+The **通用 / Updates** row of the settings dialog checks GitHub for a newer release and can
+download and install it:
+
+- `src/main/update-assets.ts` — pure logic: version comparison and the choice of the release
+  artifact that fits the running platform (`pickAsset`). Covered by `npm run verify:update`.
+- `src/main/update-download.ts` — the download itself, with progress callbacks. It deletes a
+  half-written file when the download fails or is aborted.
+- `src/main/update.ts` — the Electron glue: the GitHub request, the download target
+  (`Downloads/Tuo-Agent/`), the progress events over `IPC.updateEvent` and `installUpdate`, which
+  opens the installer with the OS. Only files this module downloaded may be opened, so the
+  renderer cannot use the update flow to open arbitrary paths.
+
 ### Event flow
 
 1. `AgentHost` subscribes to `session.subscribe(...)` and normalizes pi events into `AgentUiEvent`
@@ -275,7 +290,8 @@ mention menu, two-pane settings dialog (general / appearance / agent), theme + l
 settings, user-added models (MiniMax, Kimi presets), multi-project workspace (project overview,
 per-project conversations with per-session hosts, background runs, persisted project/session
 state), right-hand lazily loaded file pane with path validation, file pane context menu
-(open containing folder, open with default app, copy path).
+(open containing folder, open with default app, copy path), in-app update check with a
+download-and-install flow (settings → 通用 → 更新).
 
 Not done yet: transcript persistence across app restarts (`SessionManager.inMemory()` is still used),
 forking conversations, deliverables/diff panel, MCP management UI, more provider presets,
