@@ -45,13 +45,15 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
+      # `--publish never`: the tag would make electron-builder publish on its
+      # own (and it wants a GH_TOKEN); the publish job uploads the artifacts.
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac --config electron-builder.yml
+        run: npx electron-builder --mac --config electron-builder.yml --publish never
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: npx electron-builder --win --config electron-builder.yml
+        run: npx electron-builder --win --config electron-builder.yml --publish never
 
       - name: Collect artifacts
         shell: bash
