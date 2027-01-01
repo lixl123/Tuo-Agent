@@ -273,6 +273,10 @@ download and install it:
   clipboard) must go through `src/main/index.ts` IPC handlers and be declared in
   `src/shared/protocol.ts`.
 - **Strict TypeScript.** `noUnusedLocals`/`noUnusedParameters` are on; both tsconfigs must stay clean.
+- **Renderer asset paths.** The packaged renderer is loaded over `file://`, so an absolute
+  path such as `src="/logo.svg"` resolves to `file:///logo.svg` and renders a broken image.
+  Reference `public/` files with `${import.meta.env.BASE_URL}logo.svg` (`/` in dev, `./` in a
+  build) — the same base Vite rewrites in `index.html`.
 
 ## Debug switches
 
