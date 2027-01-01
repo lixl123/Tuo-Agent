@@ -6,12 +6,19 @@ import { fileURLToPath } from 'node:url'
 import { AgentHost } from './agent-host.js'
 import { WorkspaceService } from './workspace.js'
 import {
+  copyPath,
+  openWithDefault,
+  showInFolder,
+  type FileActionDeps
+} from './file-actions.js'
+import {
   IPC,
   type AddCustomModelRequest,
   type AppInfo,
   type CopyPathRequest,
   type FileListRequest,
   type FilePathRequest,
+  type FilePathResult,
   type FileSearchRequest,
   type ImageAttachment,
   type ListProviderModelsRequest,
@@ -54,6 +61,16 @@ const workspace = new WorkspaceService({
   emitWorkspaceEvent: (event) => sendToRenderer(IPC.workspaceEvent, event)
 })
 let mainWindow: BrowserWindow | null = null
+
+// The file actions need the OS services; they are injected here so that this
+// module stays the only place that knows about Electron.
+const fileActionDeps: FileActionDeps = {
+  resolveProjectPath: (projectId, relativePath) =>
+    workspace.resolveProjectPath(projectId, relativePath),
+  openPath: (target) => shell.openPath(target),
+  showItemInFolder: (target) => shell.showItemInFolder(target),
+  writeText: (text) => clipboard.writeText(text)
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -180,37 +197,23 @@ function registerIpc(): void {
     return workspace.searchProjectFiles(request)
   })
 
-  ipcMain.handle(IPC.showInFolder, async (_event, request: FilePathRequest) => {
-    const resolved = await workspace.resolveProjectPath(request?.projectId, request?.path ?? '')
-    if (resolved.error || !resolved.absolute) {
-      return { ok: false, error: resolved.error ?? 'not_found' }
-    }
-    if (resolved.isDirectory) {
-      await shell.openPath(resolved.absolute)
-    } else {
-      shell.showItemInFolder(resolved.absolute)
-    }
-    return { ok: true }
-  })
+  ipcMain.handle(
+    IPC.showInFolder,
+    async (_event, request: FilePathRequest): Promise<FilePathResult> =>
+      showInFolder(request, fileActionDeps)
+  )
 
-  ipcMain.handle(IPC.openWithDefault, async (_event, request: FilePathRequest) => {
-    const resolved = await workspace.resolveProjectPath(request?.projectId, request?.path ?? '')
-    if (resolved.error || !resolved.absolute) {
-      return { ok: false, error: resolved.error ?? 'not_found' }
-    }
-    const failure = await shell.openPath(resolved.absolute)
-    if (failure) return { ok: false, error: 'unreadable' }
-    return { ok: true }
-  })
+  ipcMain.handle(
+    IPC.openWithDefault,
+    async (_event, request: FilePathRequest): Promise<FilePathResult> =>
+      openWithDefault(request, fileActionDeps)
+  )
 
-  ipcMain.handle(IPC.copyPath, async (_event, request: CopyPathRequest) => {
-    const resolved = await workspace.resolveProjectPath(request?.projectId, request?.path ?? '')
-    if (resolved.error || !resolved.relative) {
-      return { ok: false, error: resolved.error ?? 'not_found' }
-    }
-    clipboard.writeText(request?.form === 'relative' ? resolved.relative : resolved.absolute ?? '')
-    return { ok: true }
-  })
+  ipcMain.handle(
+    IPC.copyPath,
+    async (_event, request: CopyPathRequest): Promise<FilePathResult> =>
+      copyPath(request, fileActionDeps)
+  )
 
   // --- agent sessions ------------------------------------------------
   ipcMain.handle(IPC.prompt, async (_event, sessionId: string, request: PromptRequest) => {

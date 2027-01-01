@@ -64,6 +64,7 @@ function buildModules(outDir) {
     path.join(repoRoot, 'src/main/project-store.ts'),
     path.join(repoRoot, 'src/main/project-files.ts'),
     path.join(repoRoot, 'src/main/workspace.ts'),
+    path.join(repoRoot, 'src/main/file-actions.ts'),
     '--outDir',
     outDir,
     '--rootDir',
@@ -229,8 +230,12 @@ async function main() {
     const workspaceModule = await import(
       pathToFileURL(path.join(outDir, 'main/workspace.js')).href
     )
+    const fileActionsModule = await import(
+      pathToFileURL(path.join(outDir, 'main/file-actions.js')).href
+    )
     const { ProjectStore, sanitizeWorkspace } = storeModule
     const { WorkspaceService } = workspaceModule
+    const { showInFolder, openWithDefault, copyPath } = fileActionsModule
 
     /* ------------------------------------------------------------ */
     section('ProjectStore persistence')
@@ -822,13 +827,19 @@ async function main() {
     check(
       protocolSource.includes("showInFolder: 'files:show-in-folder'") &&
         protocolSource.includes("openWithDefault: 'files:open-with-default'") &&
-        protocolSource.includes("copyPath: 'files:copy-path'"),
+        protocolSource.includes("copyPath: 'files:copy-path'") &&
+        protocolSource.includes('showInFolder(request: FilePathRequest)') &&
+        protocolSource.includes('openWithDefault(request: FilePathRequest)') &&
+        protocolSource.includes('copyPath(request: CopyPathRequest)'),
       'the file context menu channels are declared in the protocol'
     )
     check(
       preloadSource.includes('showInFolder(request: FilePathRequest)') &&
         preloadSource.includes('openWithDefault(request: FilePathRequest)') &&
-        preloadSource.includes('copyPath(request: CopyPathRequest)'),
+        preloadSource.includes('copyPath(request: CopyPathRequest)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.showInFolder, request)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.openWithDefault, request)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.copyPath, request)'),
       'the preload bridge exposes the file context menu methods'
     )
     check(
@@ -839,6 +850,164 @@ async function main() {
         mainSource.includes('shell.openPath') &&
         mainSource.includes('clipboard.writeText'),
       'the main process handles the file context menu actions'
+    )
+
+    section('File context menu actions')
+
+    // The actions are driven with fakes, so the behaviour is checked for real
+    // instead of by reading the source.
+    const actionCalls = { openPath: [], showItemInFolder: [], writeText: [] }
+    const actionDeps = {
+      resolveProjectPath: (projectId, relativePath) =>
+        service2.resolveProjectPath(projectId, relativePath),
+      openPath: async (target) => {
+        actionCalls.openPath.push(target)
+        return ''
+      },
+      showItemInFolder: (target) => {
+        actionCalls.showItemInFolder.push(target)
+      },
+      writeText: (text) => {
+        actionCalls.writeText.push(text)
+      }
+    }
+    const resetActionCalls = () => {
+      actionCalls.openPath.length = 0
+      actionCalls.showItemInFolder.length = 0
+      actionCalls.writeText.length = 0
+    }
+
+    resetActionCalls()
+    const revealFile = await showInFolder(
+      { projectId: filesProject.id, path: 'README.md' },
+      actionDeps
+    )
+    check(
+      revealFile.ok === true &&
+        actionCalls.showItemInFolder.length === 1 &&
+        actionCalls.showItemInFolder[0] === readmeReal &&
+        actionCalls.openPath.length === 0,
+      'a file is revealed with showItemInFolder and is not opened'
+    )
+
+    resetActionCalls()
+    const revealDirectory = await showInFolder(
+      { projectId: filesProject.id, path: 'src' },
+      actionDeps
+    )
+    check(
+      revealDirectory.ok === true &&
+        actionCalls.openPath.length === 1 &&
+        actionCalls.openPath[0] === srcReal &&
+        actionCalls.showItemInFolder.length === 0,
+      'a directory is opened itself and is not revealed as a file'
+    )
+
+    resetActionCalls()
+    const openedFile = await openWithDefault(
+      { projectId: filesProject.id, path: 'README.md' },
+      actionDeps
+    )
+    check(
+      openedFile.ok === true &&
+        actionCalls.openPath.length === 1 &&
+        actionCalls.openPath[0] === readmeReal &&
+        actionCalls.showItemInFolder.length === 0,
+      'opening a file uses the OS default application'
+    )
+
+    const failingDeps = {
+      ...actionDeps,
+      openPath: async (target) => {
+        actionCalls.openPath.push(target)
+        return 'no application for this file'
+      }
+    }
+    resetActionCalls()
+    const failedOpen = await openWithDefault(
+      { projectId: filesProject.id, path: 'README.md' },
+      failingDeps
+    )
+    check(
+      failedOpen.ok === false && failedOpen.error === 'unreadable',
+      'a file the OS cannot open is reported as unreadable'
+    )
+    resetActionCalls()
+    const failedReveal = await showInFolder({ projectId: filesProject.id, path: 'src' }, failingDeps)
+    check(
+      failedReveal.ok === false && failedReveal.error === 'unreadable',
+      'a directory the OS cannot open is reported as unreadable'
+    )
+
+    resetActionCalls()
+    const copyAbsolute = await copyPath(
+      { projectId: filesProject.id, path: 'README.md', form: 'absolute' },
+      actionDeps
+    )
+    check(
+      copyAbsolute.ok === true &&
+        actionCalls.writeText.length === 1 &&
+        actionCalls.writeText[0] === readmeReal,
+      'copying the absolute path puts the realpath on the clipboard'
+    )
+
+    resetActionCalls()
+    const copyRelative = await copyPath(
+      { projectId: filesProject.id, path: 'src/app.ts', form: 'relative' },
+      actionDeps
+    )
+    check(
+      copyRelative.ok === true &&
+        actionCalls.writeText.length === 1 &&
+        actionCalls.writeText[0] === 'src/app.ts',
+      'copying the relative path puts the project-relative path on the clipboard'
+    )
+
+    resetActionCalls()
+    const copyRoot = await copyPath({ projectId: filesProject.id, path: '', form: 'relative' }, actionDeps)
+    check(
+      copyRoot.ok === true &&
+        actionCalls.writeText.length === 1 &&
+        actionCalls.writeText[0] === path.basename(fs.realpathSync(projectFiles)),
+      'copying the project root copies the project folder name instead of an empty path'
+    )
+
+    resetActionCalls()
+    const unknownProject = await showInFolder(
+      { projectId: 'missing-project', path: 'README.md' },
+      actionDeps
+    )
+    check(
+      unknownProject.ok === false && unknownProject.error === 'not_found',
+      'an unknown project is reported as not_found'
+    )
+
+    resetActionCalls()
+    const outsidePath = await showInFolder(
+      { projectId: filesProject.id, path: '../outside/secret.txt' },
+      actionDeps
+    )
+    check(
+      outsidePath.ok === false && outsidePath.error === 'outside',
+      'a path outside the project is rejected as outside'
+    )
+    check(
+      actionCalls.openPath.length === 0 &&
+        actionCalls.showItemInFolder.length === 0 &&
+        actionCalls.writeText.length === 0,
+      'a rejected path never reaches the OS'
+    )
+
+    resetActionCalls()
+    const copyOutside = await copyPath(
+      { projectId: filesProject.id, path: '../outside/secret.txt', form: 'absolute' },
+      actionDeps
+    )
+    check(
+      copyOutside.ok === false &&
+        copyOutside.error === 'outside' &&
+        actionCalls.writeText.length === 0,
+      'copying a path outside the project writes nothing to the clipboard'
     )
 
     await service2.dispose()
