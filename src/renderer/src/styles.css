@@ -103,9 +103,9 @@
   --ds-border-l4: rgba(255, 255, 255, 0.2);
 
   --ds-label-primary: var(--ds-bluish-100);
-  --ds-label-secondary: var(--ds-bluish-300);
-  --ds-label-tertiary: var(--ds-bluish-400);
-  --ds-label-caption: var(--ds-bluish-500);
+  --ds-label-secondary: var(--ds-bluish-200);
+  --ds-label-tertiary: var(--ds-bluish-300);
+  --ds-label-caption: var(--ds-bluish-400);
 
   /* file-type icon accents */
   --ds-file-orange: rgb(240, 150, 90);
@@ -161,9 +161,9 @@
   --ds-border-l4: rgba(0, 0, 0, 0.16);
 
   --ds-label-primary: var(--ds-bluish-1000);
-  --ds-label-secondary: var(--ds-bluish-600);
-  --ds-label-tertiary: var(--ds-bluish-500);
-  --ds-label-caption: var(--ds-bluish-400);
+  --ds-label-secondary: var(--ds-bluish-700);
+  --ds-label-tertiary: var(--ds-bluish-600);
+  --ds-label-caption: var(--ds-bluish-500);
 
   /* file-type icon accents */
   --ds-file-orange: rgb(194, 100, 40);
@@ -294,6 +294,7 @@ button {
 .sidebar-brand {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   min-width: 0;
   flex: 1;
@@ -312,7 +313,7 @@ button {
   white-space: nowrap;
 }
 
-.sidebar-collapse,
+.strip-toggle,
 .strip-button {
   display: inline-flex;
   align-items: center;
@@ -329,13 +330,14 @@ button {
     border-color var(--ds-duration-fast) var(--ds-ease);
 }
 
-.sidebar-collapse {
+.strip-toggle {
   width: 28px;
   padding: 0;
   justify-content: center;
+  flex: none;
 }
 
-.sidebar-collapse:hover,
+.strip-toggle:hover,
 .strip-button:hover {
   background: var(--ds-button-surface-hover);
   border-color: var(--ds-button-border-hover);
@@ -391,6 +393,73 @@ button {
   padding: 0;
 }
 
+/* --- macOS window chrome -------------------------------------------------
+   The native title bar is hidden, so the traffic lights float over the
+   top-left corner of the window — the sidebar header keeps that corner free.
+   In real fullscreen macOS hides the buttons, so the corner is released. */
+[data-platform='darwin'] .sidebar-head {
+  padding-left: 78px;
+}
+
+[data-platform='darwin'][data-fullscreen='true'] .sidebar-head {
+  padding-left: 14px;
+}
+
+/* The collapsed rail is narrower than the traffic lights, so it grows to
+   hold them and its header content moves below them. */
+[data-platform='darwin'] .frame.sidebar-collapsed {
+  grid-template-columns: 78px minmax(0, 1fr) min(var(--file-pane-width, 280px), 38vw);
+}
+
+[data-platform='darwin'] .frame.sidebar-collapsed.file-collapsed {
+  grid-template-columns: 78px minmax(0, 1fr) 0;
+}
+
+[data-platform='darwin'][data-fullscreen='true'] .frame.sidebar-collapsed {
+  grid-template-columns: 56px minmax(0, 1fr) min(var(--file-pane-width, 280px), 38vw);
+}
+
+[data-platform='darwin'][data-fullscreen='true'] .frame.sidebar-collapsed.file-collapsed {
+  grid-template-columns: 56px minmax(0, 1fr) 0;
+}
+
+/* The collapsed rail holds the logo alone, so it is centred in the rail and
+   the head padding becomes symmetric. */
+.sidebar.collapsed .sidebar-head {
+  padding-left: 10px;
+}
+
+.sidebar.collapsed .sidebar-brand {
+  justify-content: center;
+}
+
+[data-platform='darwin'] .sidebar.collapsed .sidebar-head {
+  padding-left: 10px;
+  padding-top: 30px;
+  height: 74px;
+}
+
+[data-platform='darwin'][data-fullscreen='true'] .sidebar.collapsed .sidebar-head {
+  padding-left: 10px;
+  padding-top: 0;
+  height: 44px;
+}
+
+/* --- draggable chrome ----------------------------------------------------
+   Without a native title bar the window is moved by dragging the header
+   rows; the buttons inside them stay clickable. */
+.sidebar-head,
+.top-strip,
+.file-pane-head {
+  -webkit-app-region: drag;
+}
+
+.strip-toggle,
+.strip-button,
+.file-pane-actions {
+  -webkit-app-region: no-drag;
+}
+
 .sidebar-section {
   margin-top: 16px;
 }
@@ -423,20 +492,113 @@ button {
   color: var(--ds-label-caption);
 }
 
-.sidebar-foot-status {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 0 4px 8px;
-  border-bottom: 0.5px solid var(--ds-border-l1);
-}
-
 .sidebar-settings {
   flex: none;
 }
 
-.sidebar-status.running {
-  color: var(--ds-brand-hover);
+/* --- provider quota meter -------------------------------------------- */
+
+.usage-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.usage-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.usage-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.usage-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--ds-label-tertiary);
+}
+
+.usage-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--ds-label-caption);
+  cursor: pointer;
+  transition: color var(--ds-duration-fast) var(--ds-ease), background var(--ds-duration-fast) var(--ds-ease);
+}
+
+.usage-refresh:hover:not(:disabled) {
+  background: var(--ds-bg-layer-2);
+  color: var(--ds-label-primary);
+}
+
+.usage-refresh:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.usage-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.usage-label {
+  flex: none;
+  max-width: 66px;
+  color: var(--ds-label-caption);
+}
+
+.usage-bar {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ds-bg-layer-2);
+  overflow: hidden;
+}
+
+.usage-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ds-green-400);
+  transition: width var(--ds-duration) var(--ds-ease);
+}
+
+.usage-bar-fill[data-level='medium'] {
+  background: var(--ds-amber-500);
+}
+
+.usage-bar-fill[data-level='low'] {
+  background: var(--ds-red-400);
+}
+
+.usage-percent {
+  flex: none;
+  min-width: 30px;
+  text-align: right;
+  color: var(--ds-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-error {
+  color: var(--ds-red-400);
 }
 
 /* --- centre column ------------------------------------------------ */
@@ -454,7 +616,8 @@ button {
   align-items: center;
   gap: 12px;
   height: 44px;
-  padding: 0 16px;
+  /* The sidebar toggle sits at the left edge, next to the divider. */
+  padding: 0 16px 0 10px;
   border-bottom: 0.5px solid var(--ds-border-l1);
 }
 
@@ -1141,7 +1304,9 @@ button {
 
 .composer-input {
   width: 100%;
-  min-height: 34px;
+  /* Three lines of room (10px padding + 3 × 24px line-height); the field
+     grows with the draft and scrolls past this height. */
+  min-height: 82px;
   max-height: 40vh;
   padding: 10px 12px 0;
   overflow-y: auto;

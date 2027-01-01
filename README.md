@@ -124,6 +124,7 @@ npm run build        # 构建到 out/
 npm run preview      # 预览构建产物
 npm run typecheck    # 主进程 + 渲染进程类型检查
 npm run package:win  # 打包 Windows 安装包（electron-builder）
+npm run package:mac  # 打包 macOS 安装包（electron-builder，输出 release/*.dmg）
 node scripts/verify-projects.mjs  # 无头验证新逻辑（无需 API Key）
 node scripts/verify-composer.mjs  # 无头验证 `/` 与 `@` 触发逻辑
 node scripts/verify-ui.mjs        # 界面冒烟（隔离的临时 userData，不触碰真实项目）
@@ -134,6 +135,30 @@ node scripts/verify-ui.mjs        # 界面冒烟（隔离的临时 userData，�
 ```bash
 node scripts/smoke-test.mjs "用一句话介绍自己"
 ```
+
+### macOS 安装包打不开（“已损坏，无法打开”）
+
+下载的 App 如果没有被有效签名，macOS 会直接拒绝启动，弹窗显示
+**“Tuo Agent” 已损坏，无法打开。你应该将它移到废纸篓。**
+
+原因：没有 Developer ID 证书时 electron-builder 会跳过签名，App 保留的是 Electron
+二进制自带的 linker 签名，它没有封装 App 包的资源，`codesign --verify` 报
+`code has no resources but signature indicates they must be present`。
+
+打包流程已经修好：`scripts/sign-mac-app.mjs` 作为 electron-builder 的 `afterPack` 钩子，
+在没有 Developer ID 证书时会用 ad-hoc 签名补签，保证产物是合法可启动的包。
+
+对已经下载/安装的旧版本，手动修复一次即可：
+
+```bash
+node scripts/sign-mac-app.mjs "/Applications/Tuo Agent.app" --strip-quarantine
+```
+
+（清掉下载隔离标记并重新签名；之后重新打开应用。首次打开仍可能需要右键 → 打开。）
+
+要彻底免去这一步，需要用 Developer ID 证书签名并做公证，CI 已预留
+`MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` / `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` /
+`APPLE_TEAM_ID` 这几个密钥。
 
 ## 关键设计
 

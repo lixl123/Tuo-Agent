@@ -16,6 +16,7 @@ import {
 import { useI18n, useNamespace } from './i18n/index.js'
 import { workspaceStrings } from './i18n/workspace.js'
 import { fileStrings } from './i18n/files.js'
+import { useWindowState } from './window-state.js'
 import { Composer } from './components/Composer.js'
 import { FilePane } from './components/FilePane.js'
 import { Hero } from './components/Hero.js'
@@ -48,6 +49,9 @@ export default function App(): React.JSX.Element {
   const { t } = useI18n()
   const tw = useNamespace(workspaceStrings)
   const tf = useNamespace(fileStrings)
+
+  // Keeps the chrome clear of the macOS traffic lights.
+  useWindowState()
 
   const [view, setView] = useState<'home' | 'chat'>('chat')
   const [input, setInput] = useState('')
@@ -259,7 +263,6 @@ export default function App(): React.JSX.Element {
     >
       <Sidebar
         collapsed={sidebarCollapsed}
-        onToggle={() => setSidebarCollapsed((value) => !value)}
         projects={state.projects}
         sessions={state.sessionOrder
           .map((id) => state.sessions[id])
@@ -282,6 +285,24 @@ export default function App(): React.JSX.Element {
       <main className="center">
         <header className="top-strip">
           <div className="top-strip-left">
+            <button
+              type="button"
+              className="strip-toggle"
+              onClick={() => setSidebarCollapsed((value) => !value)}
+              aria-label={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
+              title={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+                <path
+                  d={sidebarCollapsed ? 'M6 3.5 10.5 8 6 12.5' : 'M10 3.5 5.5 8 10 12.5'}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
             <span
               className={`status-dot ${activeChat.running ? 'running' : activeChat.ready ? 'ready' : ''}`}
             />

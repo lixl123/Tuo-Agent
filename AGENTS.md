@@ -29,6 +29,7 @@ npm run smoke            # headless pi SDK smoke test
 npm run verify:features  # model list/switch/thinking + image attachment, real pi call
 node scripts/verify-projects.mjs  # headless project store / multi-session routing / file-path & search checks
 node scripts/verify-composer.mjs  # headless `/` skill and `@` file trigger checks
+npm run verify:usage       # headless provider quota parsing checks
 node scripts/verify-ui.mjs        # CDP UI smoke (run `npm run build` first; temp user-data dir)
 npm run icons            # regenerate build/icon.{png,ico,icns} + renderer logo assets
 npm run icons:patch-dev  # re-apply name/icon to the local Electron.app (macOS)
@@ -55,6 +56,43 @@ local `node_modules/electron/dist/Electron.app` is patched before dev start:
 - `electron-builder.yml` carries `productName: Tuo Agent`, `mac.icon: build/icon.icns` and
   `win.icon: build/icon.ico` for packaged builds.
 
+### macOS packaging & signing
+
+```bash
+npm run package:mac   # out/ → release/Tuo Agent-<version>-arm64.dmg
+```
+
+electron-builder only signs the macOS app when the keychain holds a `Developer ID Application`
+certificate. Without one it skips signing, and the bundle keeps the *linker-signed* ad-hoc
+signature that ships inside the Electron binary. That signature does not seal the bundle
+resources, so `codesign --verify --deep --strict` fails with
+
+```
+code has no resources but signature indicates they must be present
+```
+
+and macOS refuses to open the app:
+
+> "Tuo Agent" 已损坏，无法打开。你应该将它移到废纸篓。
+
+`scripts/sign-mac-app.mjs` runs as electron-builder's **`afterPack`** hook and ad-hoc signs the
+bundle (`codesign --force --deep --sign -`) whenever no Developer ID identity is present, so the
+artifact is always a valid, launchable bundle. When a real identity *is* available the hook stays
+out of the way and electron-builder signs (and notarizes) the app with it.
+
+- Use `afterPack`, not `afterSign`: electron-builder skips the `afterSign` hook entirely when no
+  signing happened, which is exactly the broken case the hook has to repair.
+- An ad-hoc signed app is **not** trusted by Gatekeeper — the user still has to clear the
+  quarantine flag (`xattr -dr com.apple.quarantine "/Applications/Tuo Agent.app"`) or use
+  right-click → 打开 once. A Developer ID + notarization build removes that step.
+- The same script repairs an installed app:
+  `node scripts/sign-mac-app.mjs "/Applications/Tuo Agent.app" --strip-quarantine`.
+- CI signs with the `MAC_CSC_LINK` / `MAC_CSC_KEY_PASSWORD` secrets and notarizes with
+  `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID`; the macOS job verifies the bundle
+  signature before uploading the artifacts.
+- `build/entitlements.mac.plist` carries the JIT / unsigned-memory / library-validation
+  entitlements Electron needs under the hardened runtime.
+
 ## Architecture
 
 ```
@@ -64,16 +102,36 @@ src/
   main/workspace.ts      Projects, conversations, per-session AgentHosts and the model store
   main/project-store.ts  projects.json persistence (userData, mode 0600, sanitized on load)
   main/project-files.ts  Path-validated directory listing for the right-hand file pane
+  main/provider-usage.ts  Remaining provider quota (the MiniMax subscription plan)
   main/agent-host.ts     Owns ONE pi AgentSession; translates pi events → AgentUiEvent
   preload/index.ts       contextBridge: exposes window.agent (sandbox: true, contextIsolation: true)
   renderer/src/App.tsx   Shell: sidebar + top strip + overview/chat + composer + file pane
   renderer/src/state.ts  Event → UI reducer (chat) + per-session workspace reducer
   renderer/src/composer-triggers.ts  Pure `/` skill + `@` file trigger parsing, insertion, filtering
+  renderer/src/window-state.ts  Window/fullscreen state → CSS hooks on the document element
   renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, …
   renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces (composer, images, …) + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
 ```
+
+### Window
+
+- The app opens **filling the screen** (`BrowserWindow.maximize()`), not in the native fullscreen
+  mode: the macOS menu bar and the Dock stay visible. The user can still enter real fullscreen
+  with the green button (macOS) or F11.
+- macOS uses `titleBarStyle: 'hiddenInset'`, so there is **no separate title bar row**: the native
+  traffic lights (close / minimize / fullscreen) float over the top-left corner of the sidebar
+  header, merged into the left rail instead of sitting in a strip of their own.
+  `trafficLightPosition: { x: 18, y: 16 }` centres them in the 44px header row.
+- The native title bar is gone, so the header rows (`.sidebar-head`, `.top-strip`,
+  `.file-pane-head`) are `-webkit-app-region: drag` and the window is moved by dragging them; the
+  buttons inside them are `no-drag`.
+- The main process pushes `WindowState` (`{ fullscreen, platform }`) over `IPC.windowState` on
+  `enter-full-screen` / `leave-full-screen`; `renderer/src/window-state.ts` mirrors it onto
+  `document.documentElement.dataset.{platform,fullscreen}` and the CSS keeps the sidebar header
+  clear of the traffic lights. In real fullscreen macOS hides the buttons, so the corner is
+  released again.
 
 ### Projects, conversations and the file pane
 
@@ -139,6 +197,25 @@ providers or with the user's `models.json`. The available presets live in
 `CUSTOM_PROVIDER_PRESETS` in `src/shared/protocol.ts`; add new ones there — the add-model form and
 the main process both read from that list. The API key never crosses the IPC boundary: the
 renderer only learns `hasApiKey`.
+
+### Provider quota meter
+
+Some providers report how much of the subscription plan is left. A preset that has one carries a
+`usageUrl`; `main/provider-usage.ts` queries it with the API key the store already holds:
+
+```bash
+curl -H 'Authorization: Bearer <订阅 Key>' \
+  'https://api.minimax.cn/backend/account/token_plan/remains_percent'
+```
+
+MiniMax answers with the share that was *used* per window, so the module turns it into what is
+left (5h and weekly quota) and each provider gets its own parser. The renderer never sees the
+key: `IPC.providerUsage` returns `ProviderUsage[]` with the windows only.
+
+`UsageMeter` shows the result in the sidebar footer, above the settings button. Nothing is
+rendered until the first answer arrives, and a provider without a stored key is never queried, so
+the sidebar stays unchanged for users who did not set one up. The parsing is covered by
+`npm run verify:usage`.
 
 ### Event flow
 

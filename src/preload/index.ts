@@ -19,12 +19,17 @@ import {
   type ModelOption,
   type PromptRequest,
   type ProviderModelInfo,
+  type ProviderUsage,
   type SkillOption,
   type UpdateInfo,
+  type WindowState,
   type WorkspaceEvent
 } from '../shared/protocol.js'
 
 const bridge = {
+  // The platform is a constant of the host, so the renderer can read it
+  // synchronously and adapt the chrome before the first paint.
+  platform: process.platform,
   getSnapshot(): Promise<AppSnapshot> {
     return ipcRenderer.invoke(IPC.snapshot)
   },
@@ -94,6 +99,9 @@ const bridge = {
   listCustomProviders(): Promise<CustomProvider[]> {
     return ipcRenderer.invoke(IPC.listCustomProviders)
   },
+  listProviderUsage(): Promise<ProviderUsage[]> {
+    return ipcRenderer.invoke(IPC.providerUsage)
+  },
   listProviderModels(request: ListProviderModelsRequest): Promise<ProviderModelInfo[]> {
     return ipcRenderer.invoke(IPC.listProviderModels, request)
   },
@@ -117,6 +125,14 @@ const bridge = {
   },
   checkUpdate(): Promise<UpdateInfo> {
     return ipcRenderer.invoke(IPC.checkUpdate)
+  },
+  getWindowState(): Promise<WindowState> {
+    return ipcRenderer.invoke(IPC.windowState)
+  },
+  onWindowState(listener: (state: WindowState) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, state: WindowState): void => listener(state)
+    ipcRenderer.on(IPC.windowState, handler)
+    return () => ipcRenderer.removeListener(IPC.windowState, handler)
   },
   onEvent(listener: (event: AgentEventEnvelope) => void): () => void {
     const handler = (_e: Electron.IpcRendererEvent, event: AgentEventEnvelope): void =>

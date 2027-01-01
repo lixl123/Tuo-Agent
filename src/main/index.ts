@@ -23,7 +23,8 @@ import {
   type ImageAttachment,
   type ListProviderModelsRequest,
   type PromptRequest,
-  type UpdateInfo
+  type UpdateInfo,
+  type WindowState
 } from '../shared/protocol.js'
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
@@ -82,6 +83,16 @@ function createWindow(): void {
     title: 'Tuo Agent',
     icon: app.isPackaged ? undefined : devIcon,
     show: false,
+    // No separate title bar row: on macOS the native traffic lights float
+    // over the top-left corner of the app (the sidebar header) instead of
+    // sitting in their own strip above it. The other platforms keep the
+    // native frame.
+    ...(process.platform === 'darwin'
+      ? {
+          titleBarStyle: 'hiddenInset' as const,
+          trafficLightPosition: { x: 18, y: 16 }
+        }
+      : {}),
     webPreferences: {
       preload: path.join(currentDir, '../preload/index.cjs'),
       contextIsolation: true,
@@ -90,7 +101,25 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  mainWindow.on('ready-to-show', () => {
+    // Fill the screen, but stay out of the native fullscreen mode: the macOS
+    // menu bar and the Dock stay visible, and the window keeps the title bar.
+    mainWindow?.maximize()
+    mainWindow?.show()
+  })
+
+  // macOS draws the traffic lights over the top-left corner of the window, so
+  // the renderer has to know when the window enters or leaves fullscreen:
+  // in fullscreen the buttons are hidden and the corner can be used again.
+  const pushWindowState = (): void => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    sendToRenderer(IPC.windowState, {
+      fullscreen: mainWindow.isFullScreen(),
+      platform: process.platform
+    })
+  }
+  mainWindow.on('enter-full-screen', pushWindowState)
+  mainWindow.on('leave-full-screen', pushWindowState)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
@@ -260,9 +289,16 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.checkUpdate, async (): Promise<UpdateInfo> => checkForUpdate())
 
+  ipcMain.handle(IPC.windowState, async (): Promise<WindowState> => ({
+    fullscreen: mainWindow?.isFullScreen() ?? false,
+    platform: process.platform
+  }))
+
   ipcMain.handle(IPC.listModels, async () => workspace.listModels())
 
   ipcMain.handle(IPC.listCustomProviders, async () => workspace.listCustomProviders())
+
+  ipcMain.handle(IPC.providerUsage, async () => workspace.listProviderUsage())
 
   // The renderer may not talk to the network, so the "add model" form asks
   // the main process to fetch the provider's model list. The API key travels

@@ -11,9 +11,17 @@ asarUnpack:
   # wasm/native helpers used by the pi SDK for image conversion
   - '**/node_modules/@silvia-odwyer/photon-node/**'
 npmRebuild: false
+# electron-builder skips macOS signing when the keychain has no "Developer ID
+# Application" certificate, which leaves the bundle with Electron's
+# linker-signed ad-hoc signature — macOS then refuses to open it with
+# "Tuo Agent 已损坏，无法打开". The hook ad-hoc signs the bundle in that case.
+afterPack: ./scripts/sign-mac-app.mjs
 mac:
   icon: build/icon.icns
   category: public.app-category.developer-tools
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   target:
     - target: dmg
       arch: [arm64]

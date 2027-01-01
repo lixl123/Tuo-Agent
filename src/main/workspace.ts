@@ -1,29 +1,31 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type {
-  AddCustomModelRequest,
-  AgentEventEnvelope,
-  AgentState,
-  AgentUiEvent,
-  AppSnapshot,
-  CustomProvider,
-  FileListRequest,
-  FileListResult,
-  FilePathOutcome,
-  FileSearchRequest,
-  FileSearchResult,
-  ImageAttachment,
-  ListProviderModelsRequest,
-  ModelOption,
-  Project,
-  PromptRequest,
-  ProviderModelInfo,
-  QueueBehavior,
-  SessionMeta,
-  SessionSummary,
-  SkillOption,
-  WorkspaceEvent
+import {
+  CUSTOM_PROVIDER_PRESETS,
+  type AddCustomModelRequest,
+  type AgentEventEnvelope,
+  type AgentState,
+  type AgentUiEvent,
+  type AppSnapshot,
+  type CustomProvider,
+  type FileListRequest,
+  type FileListResult,
+  type FilePathOutcome,
+  type FileSearchRequest,
+  type FileSearchResult,
+  type ImageAttachment,
+  type ListProviderModelsRequest,
+  type ModelOption,
+  type Project,
+  type PromptRequest,
+  type ProviderModelInfo,
+  type ProviderUsage,
+  type QueueBehavior,
+  type SessionMeta,
+  type SessionSummary,
+  type SkillOption,
+  type WorkspaceEvent
 } from '../shared/protocol.js'
 import { CustomProviderStore, findPreset } from './custom-providers.js'
 import { fileErrorCode, listProjectDirectory, resolveProjectEntry, searchProjectFiles } from './project-files.js'
@@ -33,6 +35,7 @@ import {
   type StoredWorkspaceState
 } from './project-store.js'
 import { fetchProviderModels } from './provider-models.js'
+import { fetchProviderUsage } from './provider-usage.js'
 
 /** The slice of an agent host the workspace service drives. */
 export interface SessionHost {
@@ -602,6 +605,44 @@ export class WorkspaceService {
 
   async listCustomProviders(): Promise<CustomProvider[]> {
     return CustomProviderStore.toPublic(await this.providerStore.load())
+  }
+
+  /**
+   * Remaining quota of every provider that reports one. Only providers the
+   * user configured (an API key is stored) are queried; a provider that fails
+   * to answer comes back with its error instead of breaking the whole list.
+   */
+  async listProviderUsage(): Promise<ProviderUsage[]> {
+    const stored = await this.providerStore.load()
+    const reports: ProviderUsage[] = []
+
+    for (const preset of CUSTOM_PROVIDER_PRESETS) {
+      if (!preset.usageUrl) continue
+      const provider = stored.find((entry) => entry.id === preset.providerId)
+      if (!provider?.apiKey) continue
+
+      try {
+        const usage = await fetchProviderUsage({
+          preset: preset.id,
+          provider: preset.name,
+          usageUrl: preset.usageUrl,
+          apiKey: provider.apiKey
+        })
+        reports.push({
+          preset: preset.id,
+          provider: usage.provider,
+          windows: usage.windows
+        })
+      } catch (error) {
+        reports.push({
+          preset: preset.id,
+          provider: preset.name,
+          windows: [],
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    return reports
   }
 
   async listProviderModels(request: ListProviderModelsRequest): Promise<ProviderModelInfo[]> {

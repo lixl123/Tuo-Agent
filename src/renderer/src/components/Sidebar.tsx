@@ -3,10 +3,10 @@ import type { Project } from '../../../shared/protocol.js'
 import type { SessionUi } from '../state.js'
 import { useI18n, useNamespace } from '../i18n/index.js'
 import { workspaceStrings } from '../i18n/workspace.js'
+import { UsageMeter } from './UsageMeter.js'
 
 export interface SidebarProps {
   collapsed: boolean
-  onToggle: () => void
   projects: Project[]
   sessions: SessionUi[]
   activeProjectId: string | null
@@ -118,8 +118,6 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-
-  const activeSession = props.sessions.find((session) => session.meta.id === props.activeSessionId)
 
   const toggleProject = (projectId: string): void => {
     setCollapsedProjects((previous) => {
@@ -360,24 +358,6 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
           <img className="sidebar-logo" src="/logo.svg" alt="" width={18} height={18} />
           {!props.collapsed ? <span className="sidebar-name">{t('app.name')}</span> : null}
         </div>
-        <button
-          type="button"
-          className="sidebar-collapse"
-          onClick={props.onToggle}
-          aria-label={props.collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
-          title={props.collapsed ? t('sidebar.expand') : t('sidebar.collapse')}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16">
-            <path
-              d={props.collapsed ? 'M6 3.5 10.5 8 6 12.5' : 'M10 3.5 5.5 8 10 12.5'}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
       </div>
 
       <div className="sidebar-body">
@@ -436,14 +416,7 @@ export function Sidebar(props: SidebarProps): React.JSX.Element {
       </div>
 
       <div className="sidebar-foot">
-        {!props.collapsed ? (
-          <div className="sidebar-foot-status">
-            <span className={`sidebar-status ${activeSession?.chat.running ? 'running' : ''}`}>
-              {activeSession?.chat.running ? t('sidebar.statusWorking') : t('sidebar.statusIdle')}
-            </span>
-            <span className="sidebar-model truncate">{activeSession?.chat.model ?? '—'}</span>
-          </div>
-        ) : null}
+        {!props.collapsed ? <UsageMeter /> : null}
         <button
           type="button"
           className="sidebar-action sidebar-settings"

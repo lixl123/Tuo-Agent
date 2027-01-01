@@ -19,6 +19,17 @@ jobs:
   build:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    env:
+      # Optional Developer ID signing + notarization. Without these secrets
+      # the macOS build falls back to the ad-hoc signature produced by
+      # scripts/sign-mac-app.mjs: the app is a valid bundle and opens after the
+      # user clears the quarantine flag, but macOS asks them to confirm the
+      # first launch.
+      CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     strategy:
       fail-fast: false
       matrix:
@@ -50,6 +61,21 @@ jobs:
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: npx electron-builder --mac --config electron-builder.yml --publish never
+
+      # An unsigned bundle makes macOS show "Tuo Agent 已损坏，无法打开" on the
+      # user's machine, so fail the build instead of shipping it.
+      - name: Verify the app bundle signature (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find release -maxdepth 2 -name '*.app' -type d -print -quit)"
+          if [ -z "$APP" ]; then
+            echo "no .app bundle found under release/"
+            exit 1
+          fi
+          echo "checking $APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
 
       - name: Package (Windows)
         if: runner.os == 'Windows'

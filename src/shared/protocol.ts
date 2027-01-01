@@ -95,6 +95,8 @@ export interface ProviderPreset {
   defaultReasoning: boolean
   /** Whether the endpoint accepts image input. */
   defaultImage: boolean
+  /** Endpoint that reports the remaining quota, when the provider has one. */
+  usageUrl?: string
 }
 
 /** Presets the "add model" form offers. */
@@ -110,7 +112,8 @@ export const CUSTOM_PROVIDER_PRESETS: readonly ProviderPreset[] = [
     defaultContextWindow: 1000000,
     defaultMaxTokens: 131072,
     defaultReasoning: true,
-    defaultImage: true
+    defaultImage: true,
+    usageUrl: 'https://api.minimax.cn/backend/account/token_plan/remains_percent'
   },
   {
     id: 'kimi',
@@ -171,6 +174,31 @@ export interface CustomProvider {
   models: CustomModel[]
 }
 
+/** One quota window of a provider, e.g. a 5h and a weekly allowance. */
+export interface UsageWindow {
+  /** Stable key of the window, e.g. `interval` or `weekly`. */
+  id: string
+  /** Remaining share of the window, 0–100. */
+  remaining: number
+  /** When the window resets (epoch ms); 0 when the provider does not say. */
+  resetsAt: number
+}
+
+/**
+ * The remaining quota of a provider. Only providers that report a usage
+ * endpoint appear here, and only once the user stored an API key for them.
+ */
+export interface ProviderUsage {
+  /** Preset the usage belongs to, e.g. `minimax`. */
+  preset: string
+  /** Display name of the provider, e.g. `MiniMax`. */
+  provider: string
+  /** The quota windows the provider reports. */
+  windows: UsageWindow[]
+  /** Why the quota could not be read; absent when it was read. */
+  error?: string
+}
+
 /** Payload for adding a model to a provider. */
 export interface AddCustomModelRequest {
   /** Preset the model is added under. */
@@ -227,6 +255,14 @@ export interface AppInfo {
   platform: string
   /** Version of the pi coding agent SDK. */
   pi: string
+}
+
+/** State of the app window, so the chrome can adapt to it. */
+export interface WindowState {
+  /** True while the window fills the whole screen. */
+  fullscreen: boolean
+  /** `process.platform` of the host: `darwin`, `win32` or `linux`. */
+  platform: string
 }
 
 /** Result of an update check against the GitHub releases. */
@@ -418,11 +454,15 @@ export const IPC = {
   demoImage: 'settings:demo-image',
   appInfo: 'settings:app-info',
   checkUpdate: 'settings:check-update',
+  providerUsage: 'settings:provider-usage',
+  windowState: 'window:state',
   event: 'agent:event',
   workspaceEvent: 'workspace:event'
 } as const
 
 export interface AgentBridge {
+  /** The host platform (`darwin`, `win32`, `linux`), known before the first render. */
+  readonly platform: string
   /** Snapshot of all projects, sessions and their runtime state. */
   getSnapshot(): Promise<AppSnapshot>
   /** Show the folder picker and add the chosen folder as a project; null when cancelled. */
@@ -472,6 +512,12 @@ export interface AgentBridge {
   appInfo(): Promise<AppInfo>
   /** Ask GitHub whether a newer release exists. */
   checkUpdate(): Promise<UpdateInfo>
+  /** Remaining quota of the providers that report one. */
+  listProviderUsage(): Promise<ProviderUsage[]>
+  /** Fullscreen state of the main window. */
+  getWindowState(): Promise<WindowState>
+  /** Notified whenever the main window enters or leaves fullscreen. */
+  onWindowState(listener: (state: WindowState) => void): () => void
   onEvent(listener: (event: AgentEventEnvelope) => void): () => void
   onWorkspaceEvent(listener: (event: WorkspaceEvent) => void): () => void
 }
