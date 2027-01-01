@@ -130,6 +130,7 @@ export default function App(): React.JSX.Element {
               onSubmit={send}
               onStop={() => void window.agent.abort()}
               onPickWorkspace={() => void window.agent.pickWorkspace()}
+              onOpenSettings={() => setSettingsOpen(true)}
               running={state.running}
               model={state.model}
               thinkingLevel={state.thinkingLevel}
@@ -149,7 +150,6 @@ export default function App(): React.JSX.Element {
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
           currentModel={state.model}
-          currentThinkingLevel={state.thinkingLevel}
         />
       </main>
     </div>

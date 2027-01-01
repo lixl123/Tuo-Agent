@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n, useNamespace } from '../i18n/index.js'
 import { imageStrings } from '../i18n/images.js'
 import { ImageAttachments } from './ImageAttachments.js'
+import { ModelSwitcher } from './ModelSwitcher.js'
+import { ThinkingSwitcher } from './ThinkingSwitcher.js'
 import type { ImageAttachment, QueueBehavior } from '../../../shared/protocol.js'
 
 export interface ComposerProps {
@@ -10,6 +12,7 @@ export interface ComposerProps {
   onSubmit: (text: string, images: ImageAttachment[]) => void
   onStop: () => void
   onPickWorkspace: () => void
+  onOpenSettings: () => void
   running: boolean
   model: string | null
   thinkingLevel: string | null
@@ -198,12 +201,8 @@ export function Composer(props: ComposerProps): React.JSX.Element {
             <span>{props.workspace ? shortPath(props.workspace) : t('composer.noWorkspace')}</span>
           </button>
 
-          <span className="composer-chip static" title={t('composer.model')}>
-            {props.model ?? '—'}
-          </span>
-          <span className="composer-chip static" title={t('composer.thinkingLevel')}>
-            {props.thinkingLevel ?? '—'}
-          </span>
+          <ModelSwitcher currentModel={props.model} onOpenSettings={props.onOpenSettings} />
+          <ThinkingSwitcher currentLevel={props.thinkingLevel} />
           <span className="composer-chip static" title={t('composer.tools')}>
             {t('composer.toolsCount', { count: props.tools.length })}
           </span>

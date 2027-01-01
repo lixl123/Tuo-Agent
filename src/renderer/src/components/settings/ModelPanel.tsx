@@ -4,18 +4,15 @@ import { settingsStrings } from '../../i18n/settings.js'
 import type { AddCustomModelRequest, CustomProvider, ModelOption } from '../../../../shared/protocol.js'
 import { AddModelForm } from './AddModelForm.js'
 
-const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-
 interface ModelGroup {
   provider: string
   label: string
   items: ModelOption[]
 }
 
-export interface AgentPanelProps {
+export interface ModelPanelProps {
   /** `provider/id` of the active model, as pushed by the session event. */
   currentModel: string | null
-  currentThinkingLevel: string | null
 }
 
 function modelKey(model: ModelOption): string {
@@ -33,15 +30,15 @@ function formatContextWindow(size: number): string {
 }
 
 /**
- * The agent category: the models the user added themselves, the thinking level
- * of the active model, and the flow to add a model.
+ * The model category: the models the user added themselves and the flow to
+ * add a model. Thinking level lives in the composer, not here.
  *
  * Only user-added models are listed here. Models that pi finds in the local
  * configuration (`~/.pi/agent/models.json`, where cc-switch writes) may still
  * run the session as a fallback, but they are never offered in this list.
  */
-export function AgentPanel(props: AgentPanelProps): React.JSX.Element {
-  const { currentModel, currentThinkingLevel } = props
+export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
+  const { currentModel } = props
   const t = useNamespace(settingsStrings)
 
   const [models, setModels] = useState<ModelOption[] | null>(null)
@@ -52,10 +49,6 @@ export function AgentPanel(props: AgentPanelProps): React.JSX.Element {
   const [modelOverride, setModelOverride] = useState<string | null>(null)
   const [busyModel, setBusyModel] = useState<string | null>(null)
   const [modelFailed, setModelFailed] = useState(false)
-
-  const [levelOverride, setLevelOverride] = useState<string | null>(null)
-  const [busyLevel, setBusyLevel] = useState(false)
-  const [levelFailed, setLevelFailed] = useState(false)
 
   const [formOpen, setFormOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -88,10 +81,8 @@ export function AgentPanel(props: AgentPanelProps): React.JSX.Element {
 
   // Drop optimistic overrides once the authoritative value arrives.
   useEffect(() => setModelOverride(null), [currentModel])
-  useEffect(() => setLevelOverride(null), [currentThinkingLevel])
 
   const activeModelKey = modelOverride ?? currentModel
-  const activeLevel = levelOverride ?? currentThinkingLevel
 
   const groups = useMemo(() => {
     const byProvider = new Map<string, ModelGroup>()
@@ -111,14 +102,6 @@ export function AgentPanel(props: AgentPanelProps): React.JSX.Element {
 
   const total = models?.length ?? 0
 
-  // The active model, as far as the user's own models are concerned. A model
-  // that comes from the local pi configuration is not part of this list.
-  const activeModel = useMemo(
-    () => (models ?? []).find((model) => modelKey(model) === activeModelKey),
-    [models, activeModelKey]
-  )
-  const activeIsCustom = activeModel !== undefined
-
   const selectModel = useCallback(
     (model: ModelOption) => {
       const key = modelKey(model)
@@ -132,20 +115,6 @@ export function AgentPanel(props: AgentPanelProps): React.JSX.Element {
         .finally(() => setBusyModel(null))
     },
     [activeModelKey, busyModel]
-  )
-
-  const selectLevel = useCallback(
-    (level: string) => {
-      if (level === activeLevel || busyLevel) return
-      setBusyLevel(true)
-      setLevelFailed(false)
-      window.agent
-        .setThinkingLevel(level)
-        .then(() => setLevelOverride(level))
-        .catch(() => setLevelFailed(true))
-        .finally(() => setBusyLevel(false))
-    },
-    [activeLevel, busyLevel]
   )
 
   const addModel = useCallback(
@@ -286,39 +255,6 @@ export function AgentPanel(props: AgentPanelProps): React.JSX.Element {
               }}
             />
           ) : null}
-        </div>
-      </div>
-
-      {/* --- thinking level ---------------------------------------- */}
-      <div className="settings-group">
-        <div className="settings-group-label">{t('thinking.title')}</div>
-        <div className="settings-card">
-          <div className="settings-card-pad">
-            <p className="settings-description">{t('thinking.description')}</p>
-            <div className="settings-levels" role="radiogroup" aria-label={t('thinking.title')}>
-              {THINKING_LEVELS.map((level) => {
-                const isActive = level === activeLevel
-                return (
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={isActive}
-                    className={`settings-level ${isActive ? 'active' : ''}`}
-                    key={level}
-                    onClick={() => selectLevel(level)}
-                    disabled={busyLevel}
-                  >
-                    {t(`level.${level}`)}
-                  </button>
-                )
-              })}
-            </div>
-            {activeModel && !activeModel.thinking ? <p className="settings-note">{t('thinking.unsupported')}</p> : null}
-            {/* The session runs on a model from the local pi configuration:
-                it is a fallback and cannot be picked here. */}
-            {!activeIsCustom && activeModelKey ? <p className="settings-note">{t('model.fromPi')}</p> : null}
-            {levelFailed ? <p className="settings-inline-error">{t('thinking.applyFailed')}</p> : null}
-          </div>
         </div>
       </div>
     </div>

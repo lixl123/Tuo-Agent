@@ -213,6 +213,36 @@ export interface ListProviderModelsRequest {
   apiKey?: string
 }
 
+/** Versions of the app and its runtime, shown in the settings dialog. */
+export interface AppInfo {
+  /** Version from package.json, e.g. `0.1.0`. */
+  version: string
+  /** Electron version the app runs on. */
+  electron: string
+  /** Chromium version Electron ships. */
+  chrome: string
+  /** Node.js version Electron ships. */
+  node: string
+  /** Platform and architecture, e.g. `darwin arm64`. */
+  platform: string
+  /** Version of the pi coding agent SDK. */
+  pi: string
+}
+
+/** Result of an update check against the GitHub releases. */
+export interface UpdateInfo {
+  /** The version currently running. */
+  current: string
+  /** The newest published version, `null` when unknown. */
+  latest: string | null
+  /** Whether `latest` is newer than `current`. */
+  hasUpdate: boolean
+  /** Page with the release notes / download links. */
+  url: string
+  /** Publication date of the newest release. */
+  publishedAt: string | null
+}
+
 export interface PromptRequest {
   text: string
   behavior?: QueueBehavior
@@ -235,6 +265,8 @@ export const IPC = {
   pickImages: 'settings:pick-images',
   readClipboardImage: 'settings:read-clipboard-image',
   demoImage: 'settings:demo-image',
+  appInfo: 'settings:app-info',
+  checkUpdate: 'settings:check-update',
   event: 'agent:event'
 } as const
 
@@ -259,5 +291,9 @@ export interface AgentBridge {
   readClipboardImage(): Promise<ImageAttachment | null>
   /** Dev helper: a generated image so the attachment UI can be exercised. */
   demoImage(): Promise<ImageAttachment | null>
+  /** Versions of the app and its runtime. */
+  appInfo(): Promise<AppInfo>
+  /** Ask GitHub whether a newer release exists. */
+  checkUpdate(): Promise<UpdateInfo>
   onEvent(listener: (event: AgentUiEvent) => void): () => void
 }

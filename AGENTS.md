@@ -63,22 +63,24 @@ src/
   renderer/src/App.tsx   Shell: sidebar + top strip + chat column + composer
   renderer/src/state.ts  Event → UI reducer
   renderer/src/components/  Composer, SettingsDialog, ImageAttachments, ProcessRow, ReasoningRow, …
-  renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Agent
+  renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
 ```
 
 ### Settings dialog
 
-Two panes: a category rail on the left (通用 / 外观 / 智能体) and the selected category on the
+Two panes: a category rail on the left (通用 / 外观 / 模型) and the selected category on the
 right. Each category is its own component under `renderer/src/components/settings/`, and each one
 owns its own state.
 
 - **通用** — placeholder, nothing configurable yet.
 - **外观** — theme (follow system / light / dark) and UI language. Both are shared app state
   (`useTheme()`, `useI18n()`), so the top strip stays in sync.
-- **智能体** — model picker + thinking level (read from pi) and the models the user added
-  themselves.
+- **模型** — model picker (read from pi) and the models the user added themselves.
+
+Model and thinking-level switching happen in the composer's accessory chips
+(`ModelSwitcher`, `ThinkingSwitcher`), not in the settings dialog.
 
 ### User-added models
 

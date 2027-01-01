@@ -4,12 +4,14 @@ import {
   type AddCustomModelRequest,
   type AgentState,
   type AgentUiEvent,
+  type AppInfo,
   type CustomProvider,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type ModelOption,
   type PromptRequest,
-  type ProviderModelInfo
+  type ProviderModelInfo,
+  type UpdateInfo
 } from '../shared/protocol.js'
 
 const bridge = {
@@ -57,6 +59,12 @@ const bridge = {
   },
   demoImage(): Promise<ImageAttachment | null> {
     return ipcRenderer.invoke(IPC.demoImage)
+  },
+  appInfo(): Promise<AppInfo> {
+    return ipcRenderer.invoke(IPC.appInfo)
+  },
+  checkUpdate(): Promise<UpdateInfo> {
+    return ipcRenderer.invoke(IPC.checkUpdate)
   },
   onEvent(listener: (event: AgentUiEvent) => void): () => void {
     const handler = (_e: Electron.IpcRendererEvent, event: AgentUiEvent): void => listener(event)

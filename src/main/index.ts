@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { VERSION as PI_VERSION } from '@earendil-works/pi-coding-agent'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,9 +8,11 @@ import {
   IPC,
   type AddCustomModelRequest,
   type AgentUiEvent,
+  type AppInfo,
   type ImageAttachment,
   type ListProviderModelsRequest,
-  type PromptRequest
+  type PromptRequest,
+  type UpdateInfo
 } from '../shared/protocol.js'
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url))
@@ -133,6 +136,17 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle(IPC.appInfo, async (): Promise<AppInfo> => ({
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    platform: `${process.platform} ${process.arch}`,
+    pi: PI_VERSION
+  }))
+
+  ipcMain.handle(IPC.checkUpdate, async (): Promise<UpdateInfo> => checkForUpdate())
+
   ipcMain.handle(IPC.listModels, async () => agentHost.listModels())
 
   ipcMain.handle(IPC.setModel, async (_event, provider: string, modelId: string) => {
@@ -243,6 +257,77 @@ app.on('window-all-closed', () => {
 app.on('before-quit', async () => {
   await agentHost.stop()
 })
+
+/** Where the releases live; the update check reads the newest one. */
+const REPO_SLUG = 'lixl123/Tuo-Agent'
+const RELEASES_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`
+const RELEASES_PAGE = `https://github.com/${REPO_SLUG}/releases`
+
+/** Strip a leading `v` so `v1.2.3` and `1.2.3` compare the same. */
+function normalizeVersion(raw: string | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim().replace(/^v/i, '')
+  return trimmed.length > 0 ? trimmed : null
+}
+
+/** Compare two dotted versions; returns > 0 when `a` is newer than `b`. */
+function compareVersions(a: string, b: string): number {
+  const parts = (value: string): number[] =>
+    value
+      .split(/[.-]/)
+      .map((part) => Number.parseInt(part, 10))
+      .map((part) => (Number.isFinite(part) ? part : 0))
+
+  const left = parts(a)
+  const right = parts(b)
+  const length = Math.max(left.length, right.length)
+  for (let index = 0; index < length; index += 1) {
+    const diff = (left[index] ?? 0) - (right[index] ?? 0)
+    if (diff !== 0) return diff
+  }
+  return 0
+}
+
+/**
+ * Ask GitHub for the newest published release and compare it with the running
+ * version. The renderer may not talk to the network, so this runs here.
+ */
+async function checkForUpdate(): Promise<UpdateInfo> {
+  const current = app.getVersion()
+
+  let response: Response
+  try {
+    response = await fetch(RELEASES_API, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Tuo-Agent'
+      }
+    })
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : String(error))
+  }
+
+  if (!response.ok) {
+    throw new Error(`GitHub responded with ${response.status}`)
+  }
+
+  const payload = (await response.json()) as {
+    tag_name?: string
+    html_url?: string
+    published_at?: string
+  }
+
+  const latest = normalizeVersion(payload.tag_name)
+  const url = payload.html_url ?? RELEASES_PAGE
+
+  return {
+    current,
+    latest,
+    hasUpdate: latest !== null && compareVersions(latest, current) > 0,
+    url,
+    publishedAt: payload.published_at ?? null
+  }
+}
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   '.png': 'image/png',

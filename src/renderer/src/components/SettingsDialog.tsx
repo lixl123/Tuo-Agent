@@ -3,7 +3,7 @@ import { useNamespace } from '../i18n/index.js'
 import { settingsStrings } from '../i18n/settings.js'
 import { GeneralPanel } from './settings/GeneralPanel.js'
 import { AppearancePanel } from './settings/AppearancePanel.js'
-import { AgentPanel } from './settings/AgentPanel.js'
+import { ModelPanel } from './settings/ModelPanel.js'
 import './SettingsDialog.css'
 
 export interface SettingsDialogProps {
@@ -11,10 +11,9 @@ export interface SettingsDialogProps {
   onClose: () => void
   /** `provider/id` of the active model, as pushed by the session event. */
   currentModel: string | null
-  currentThinkingLevel: string | null
 }
 
-type SettingsSection = 'general' | 'appearance' | 'agent'
+type SettingsSection = 'general' | 'appearance' | 'model'
 
 interface SectionDef {
   id: SettingsSection
@@ -53,14 +52,14 @@ const SECTIONS: SectionDef[] = [
     )
   },
   {
-    id: 'agent',
-    labelKey: 'nav.agent',
+    id: 'model',
+    labelKey: 'nav.model',
     icon: (
       <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
-        <rect x="2.6" y="6" width="10.8" height="7.4" rx="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        <path d="M8 3.4V6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-        <circle cx="8" cy="2.6" r="1.1" fill="none" stroke="currentColor" strokeWidth="1.2" />
-        <path d="M5.8 9.4h.01M10.2 9.4h.01" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        <rect x="2.6" y="5.4" width="10.8" height="7.4" rx="2.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <path d="M8 2.4V5.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        <circle cx="8" cy="2.4" r="1.1" fill="none" stroke="currentColor" strokeWidth="1.2" />
+        <path d="M5.6 9.1h4.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
       </svg>
     )
   }
@@ -71,7 +70,7 @@ const SECTIONS: SectionDef[] = [
  * selected category's content on the right.
  */
 export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | null {
-  const { open, onClose, currentModel, currentThinkingLevel } = props
+  const { open, onClose, currentModel } = props
   const t = useNamespace(settingsStrings)
   const [section, setSection] = useState<SettingsSection>('general')
 
@@ -143,8 +142,8 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
           <div className="settings-pane-body">
             {section === 'general' ? <GeneralPanel /> : null}
             {section === 'appearance' ? <AppearancePanel /> : null}
-            {section === 'agent' ? (
-              <AgentPanel currentModel={currentModel} currentThinkingLevel={currentThinkingLevel} />
+            {section === 'model' ? (
+              <ModelPanel currentModel={currentModel} />
             ) : null}
           </div>
         </div>
