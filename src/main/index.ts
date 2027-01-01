@@ -9,7 +9,9 @@ import {
   IPC,
   type AddCustomModelRequest,
   type AppInfo,
+  type CopyPathRequest,
   type FileListRequest,
+  type FilePathRequest,
   type FileSearchRequest,
   type ImageAttachment,
   type ListProviderModelsRequest,
@@ -176,6 +178,38 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.searchProjectFiles, async (_event, request: FileSearchRequest) => {
     return workspace.searchProjectFiles(request)
+  })
+
+  ipcMain.handle(IPC.showInFolder, async (_event, request: FilePathRequest) => {
+    const resolved = await workspace.resolveProjectPath(request?.projectId, request?.path ?? '')
+    if (resolved.error || !resolved.absolute) {
+      return { ok: false, error: resolved.error ?? 'not_found' }
+    }
+    if (resolved.isDirectory) {
+      await shell.openPath(resolved.absolute)
+    } else {
+      shell.showItemInFolder(resolved.absolute)
+    }
+    return { ok: true }
+  })
+
+  ipcMain.handle(IPC.openWithDefault, async (_event, request: FilePathRequest) => {
+    const resolved = await workspace.resolveProjectPath(request?.projectId, request?.path ?? '')
+    if (resolved.error || !resolved.absolute) {
+      return { ok: false, error: resolved.error ?? 'not_found' }
+    }
+    const failure = await shell.openPath(resolved.absolute)
+    if (failure) return { ok: false, error: 'unreadable' }
+    return { ok: true }
+  })
+
+  ipcMain.handle(IPC.copyPath, async (_event, request: CopyPathRequest) => {
+    const resolved = await workspace.resolveProjectPath(request?.projectId, request?.path ?? '')
+    if (resolved.error || !resolved.relative) {
+      return { ok: false, error: resolved.error ?? 'not_found' }
+    }
+    clipboard.writeText(request?.form === 'relative' ? resolved.relative : resolved.absolute ?? '')
+    return { ok: true }
   })
 
   // --- agent sessions ------------------------------------------------

@@ -6,9 +6,12 @@ import {
   type AgentState,
   type AppInfo,
   type AppSnapshot,
+  type CopyPathRequest,
   type CustomProvider,
   type FileListRequest,
   type FileListResult,
+  type FilePathRequest,
+  type FilePathResult,
   type FileSearchRequest,
   type FileSearchResult,
   type ImageAttachment,
@@ -57,6 +60,15 @@ const bridge = {
   },
   searchProjectFiles(request: FileSearchRequest): Promise<FileSearchResult> {
     return ipcRenderer.invoke(IPC.searchProjectFiles, request)
+  },
+  showInFolder(request: FilePathRequest): Promise<FilePathResult> {
+    return ipcRenderer.invoke(IPC.showInFolder, request)
+  },
+  openWithDefault(request: FilePathRequest): Promise<FilePathResult> {
+    return ipcRenderer.invoke(IPC.openWithDefault, request)
+  },
+  copyPath(request: CopyPathRequest): Promise<FilePathResult> {
+    return ipcRenderer.invoke(IPC.copyPath, request)
   },
   prompt(sessionId: string, request: PromptRequest): Promise<void> {
     return ipcRenderer.invoke(IPC.prompt, sessionId, request)

@@ -399,6 +399,9 @@ export const IPC = {
   selectSession: 'workspace:select-session',
   listProjectFiles: 'files:list',
   searchProjectFiles: 'files:search',
+  showInFolder: 'files:show-in-folder',
+  openWithDefault: 'files:open-with-default',
+  copyPath: 'files:copy-path',
   prompt: 'agent:prompt',
   abort: 'agent:abort',
   state: 'agent:state',
@@ -437,6 +440,12 @@ export interface AgentBridge {
   listProjectFiles(request: FileListRequest): Promise<FileListResult>
   /** Search a project's files by path, for the composer's `@` mention menu. */
   searchProjectFiles(request: FileSearchRequest): Promise<FileSearchResult>
+  /** Reveal a file in the OS file manager, or open a directory. */
+  showInFolder(request: FilePathRequest): Promise<FilePathResult>
+  /** Open a file with the OS default application. */
+  openWithDefault(request: FilePathRequest): Promise<FilePathResult>
+  /** Copy a project path (absolute or relative) to the clipboard. */
+  copyPath(request: CopyPathRequest): Promise<FilePathResult>
 
   prompt(sessionId: string, request: PromptRequest): Promise<void>
   abort(sessionId: string): Promise<void>

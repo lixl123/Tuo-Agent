@@ -814,6 +814,33 @@ async function main() {
     }
     check(directRejected, 'resolveInsideRoot rejects absolute paths')
 
+    section('File context menu IPC surface')
+
+    const protocolSource = fs.readFileSync(path.join(repoRoot, 'src/shared/protocol.ts'), 'utf8')
+    const preloadSource = fs.readFileSync(path.join(repoRoot, 'src/preload/index.ts'), 'utf8')
+    const mainSource = fs.readFileSync(path.join(repoRoot, 'src/main/index.ts'), 'utf8')
+    check(
+      protocolSource.includes("showInFolder: 'files:show-in-folder'") &&
+        protocolSource.includes("openWithDefault: 'files:open-with-default'") &&
+        protocolSource.includes("copyPath: 'files:copy-path'"),
+      'the file context menu channels are declared in the protocol'
+    )
+    check(
+      preloadSource.includes('showInFolder(request: FilePathRequest)') &&
+        preloadSource.includes('openWithDefault(request: FilePathRequest)') &&
+        preloadSource.includes('copyPath(request: CopyPathRequest)'),
+      'the preload bridge exposes the file context menu methods'
+    )
+    check(
+      mainSource.includes('IPC.showInFolder') &&
+        mainSource.includes('IPC.openWithDefault') &&
+        mainSource.includes('IPC.copyPath') &&
+        mainSource.includes('shell.showItemInFolder') &&
+        mainSource.includes('shell.openPath') &&
+        mainSource.includes('clipboard.writeText'),
+      'the main process handles the file context menu actions'
+    )
+
     await service2.dispose()
 
     console.log(`\nResult: ${passed} passed, ${failed} failed`)
