@@ -3,6 +3,7 @@ import { useNamespace } from '../../i18n/index.js'
 import { settingsStrings } from '../../i18n/settings.js'
 import type { AddCustomModelRequest, CustomProvider, ModelOption } from '../../../../shared/protocol.js'
 import { AddModelForm } from './AddModelForm.js'
+import { ProviderLogo } from '../ProviderLogo.js'
 
 interface ModelGroup {
   provider: string
@@ -199,7 +200,10 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
           {groups.map((group) => (
             <div className="settings-custom-provider" key={group.provider}>
               <div className="settings-custom-provider-head">
-                <span className="settings-custom-provider-name">{group.label}</span>
+                <span className="settings-custom-provider-name">
+                  <ProviderLogo provider={group.provider} label={group.label} size={18} />
+                  <span>{group.label}</span>
+                </span>
                 <span className="settings-custom-provider-meta">
                   {providers.find((provider) => provider.id === group.provider)?.hasApiKey ? (
                     <span className="settings-badge">{t('custom.hasKey')}</span>
@@ -222,7 +226,10 @@ export function ModelPanel(props: ModelPanelProps): React.JSX.Element {
                       aria-current={isActive ? 'true' : undefined}
                       title={t('model.use', { name: model.name })}
                     >
-                      <span className="settings-model-name">{model.name}</span>
+                      <span className="settings-model-name">
+                        <ProviderLogo provider={model.provider} label={model.providerLabel} size={16} />
+                        <span>{model.name}</span>
+                      </span>
                       <span className="settings-model-id">{model.id}</span>
                     </button>
                     <span className="settings-model-meta">

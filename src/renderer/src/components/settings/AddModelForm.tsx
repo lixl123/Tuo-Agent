@@ -7,6 +7,7 @@ import {
   type CustomProvider,
   type ProviderModelInfo
 } from '../../../../shared/protocol.js'
+import { ProviderLogo } from '../ProviderLogo.js'
 
 interface AddModelFormProps {
   /** Providers already added, so the form knows whether a key is stored. */
@@ -135,29 +136,32 @@ export function AddModelForm(props: AddModelFormProps): React.JSX.Element {
         <label className="settings-field-label" htmlFor="settings-form-provider">
           {t('form.provider')}
         </label>
-        <div className="settings-select-wrap">
-          <select
-            id="settings-form-provider"
-            className="settings-select"
-            value={presetId}
-            onChange={(event) => setPresetId(event.target.value)}
-          >
-            {CUSTOM_PROVIDER_PRESETS.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
-              </option>
-            ))}
-          </select>
-          <svg className="settings-select-chevron" width="10" height="10" viewBox="0 0 16 16" aria-hidden>
-            <path
-              d="M4 6.5 8 10.5 12 6.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+        <div className="settings-provider-row">
+          <ProviderLogo provider={preset.providerId} label={preset.name} size={18} />
+          <div className="settings-select-wrap">
+            <select
+              id="settings-form-provider"
+              className="settings-select"
+              value={presetId}
+              onChange={(event) => setPresetId(event.target.value)}
+            >
+              {CUSTOM_PROVIDER_PRESETS.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                </option>
+              ))}
+            </select>
+            <svg className="settings-select-chevron" width="10" height="10" viewBox="0 0 16 16" aria-hidden>
+              <path
+                d="M4 6.5 8 10.5 12 6.5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ModelOption } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { modelStrings } from '../i18n/models.js'
+import { ProviderLogo } from './ProviderLogo.js'
 
 export interface ModelSwitcherProps {
   /** Session the picked model applies to. */
@@ -133,6 +134,9 @@ export function ModelSwitcher(props: ModelSwitcherProps): React.JSX.Element {
         aria-expanded={open}
         disabled={!sessionId}
       >
+        {activeModel ? (
+          <ProviderLogo provider={activeModel.provider} label={activeModel.providerLabel} size={14} />
+        ) : null}
         <span className="model-chip-label">{busyKey ? t('applying') : label}</span>
         <svg width="10" height="10" viewBox="0 0 12 12" aria-hidden>
           <path
@@ -165,7 +169,10 @@ export function ModelSwitcher(props: ModelSwitcherProps): React.JSX.Element {
           ) : (
             groups.map((group) => (
               <div className="model-menu-group" key={group.provider}>
-                <div className="model-menu-group-label">{group.label}</div>
+                <div className="model-menu-group-label">
+                  <ProviderLogo provider={group.provider} label={group.label} size={14} />
+                  <span>{group.label}</span>
+                </div>
                 {group.items.map((model) => {
                   const key = modelKey(model)
                   const isActive = key === currentModel

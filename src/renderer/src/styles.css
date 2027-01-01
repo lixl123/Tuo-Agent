@@ -1147,6 +1147,32 @@ button {
   white-space: nowrap;
 }
 
+/* --- provider logos ------------------------------------------------ */
+
+/* Vendor logos are brand colours, not design tokens: the tile keeps the
+   identity of the vendor. */
+.provider-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.18);
+}
+
+.provider-logo svg {
+  display: block;
+}
+
+.provider-logo-text {
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
 /* --- model switcher ----------------------------------------------- */
 
 .model-switcher {
@@ -1201,6 +1227,9 @@ button {
 }
 
 .model-menu-group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 4px 8px;
   color: var(--ds-label-caption);
   font-size: 11px;
@@ -2341,6 +2370,12 @@ button {
 
 .file-row-dir {
   cursor: pointer;
+}
+
+.file-row-file {
+  cursor: pointer;
+  /* A double click opens the file; the text selection would only flash. */
+  user-select: none;
 }
 
 .file-row:hover {

@@ -442,10 +442,18 @@ a.settings-retry {
 }
 
 .settings-model-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ds-label-primary);
+}
+
+.settings-model-name > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--ds-label-primary);
 }
 
 .settings-model-id {
@@ -529,6 +537,10 @@ a.settings-retry {
 }
 
 .settings-custom-provider-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   color: var(--ds-label-primary);
   font-size: 13px;
   font-weight: 500;
@@ -666,6 +678,12 @@ a.settings-retry {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.settings-provider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .settings-field-row {

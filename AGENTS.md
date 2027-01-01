@@ -110,7 +110,7 @@ src/
   renderer/src/state.ts  Event → UI reducer (chat) + per-session workspace reducer
   renderer/src/composer-triggers.ts  Pure `/` skill + `@` file trigger parsing, insertion, filtering
   renderer/src/window-state.ts  Window/fullscreen state → CSS hooks on the document element
-  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, …
+  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, ProviderLogo, …
   renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces (composer, images, …) + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
@@ -157,6 +157,11 @@ src/
   containing folder, open the file with the default app, copy the absolute or the
   project-relative path. The main process resolves every path with the same
   `resolveInsideRoot` rules as the listing, so nothing outside the project can be opened.
+- **Double-clicking a file row opens it with the OS default application** — the same action as
+  the context menu's "Open with Default App", over the same `files:open-with-default` channel, so
+  the path is validated by the main process exactly as before. The row is a `<button>`, so Enter
+  opens it too. A single click does nothing, and a double click on a *folder* expands it once
+  instead of toggling it twice (the second click of the series is ignored via `event.detail`).
 
 ### Composer suggestion menus (`/` skills, `@` files)
 
@@ -273,6 +278,7 @@ download and install it:
 | Env | Effect |
 |---|---|
 | `HR_DEBUG_EVENTS=1` | Log every pi event type in the main process |
+| `HR_DEBUG_FILE_ACTIONS=1` | Log the file-pane open/reveal targets instead of running them |
 | `HR_SMOKE_PROMPT="..."` | Send a prompt shortly after startup |
 | `HR_LANG=en\|zh` | Force the UI locale |
 | `HR_SEARCH="settings=1&demoImage=1"` | Open the settings dialog / attach a generated demo image |
