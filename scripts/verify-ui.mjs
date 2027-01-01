@@ -41,6 +41,9 @@ fs.writeFileSync(
 fs.writeFileSync(path.join(alpha, 'README.md'), '# Alpha\n\nHello world.\n')
 fs.writeFileSync(path.join(alpha, 'src', 'app.ts'), 'export const answer = 42\n')
 fs.writeFileSync(path.join(alpha, 'src', 'utils', 'helper.ts'), 'export const helper = true\n')
+// A very long file name: the context menu must not take its width from it.
+const longFileName = `${'long-file-name-'.repeat(12)}payload.ts`
+fs.writeFileSync(path.join(alpha, 'src', longFileName), 'export const long = true\n')
 fs.writeFileSync(path.join(alpha, 'docs', 'guide.md'), '# Guide\n')
 fs.writeFileSync(path.join(alpha, '.git', 'config'), 'hidden')
 fs.writeFileSync(path.join(alpha, 'node_modules', 'pkg', 'index.js'), 'hidden')
@@ -423,12 +426,75 @@ async function main() {
   await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
   await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the edge menu')
 
+  console.log('\nA long file name does not widen the context menu')
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('long-file-name-'))
+    const rect = row.getBoundingClientRect()
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: window.innerWidth - 2, clientY: rect.top + 4 }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens for the long name')
+  const longNameMenu = await cdp.eval(`(() => {
+    const menu = document.querySelector('.file-context-menu')
+    const title = document.querySelector('.file-context-menu-title')
+    const rect = menu.getBoundingClientRect()
+    return {
+      right: rect.right,
+      width: rect.width,
+      windowWidth: window.innerWidth,
+      titleLength: title.textContent.length,
+      titleOverflow: title.scrollWidth - title.clientWidth
+    }
+  })()`)
+  check(
+    longNameMenu.right <= longNameMenu.windowWidth,
+    `a long file name keeps the menu inside the window (${longNameMenu.right} <= ${longNameMenu.windowWidth})`
+  )
+  check(longNameMenu.width <= 320, `the menu width is capped (${longNameMenu.width} <= 320)`)
+  check(longNameMenu.titleOverflow > 0, 'the long title is ellipsised instead of widening the menu')
+  check(longNameMenu.titleLength > 100, 'the long name really is long')
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the long-name menu')
+
   console.log('\nContext menu actions and close paths')
   const openFileMenu = `(() => {
     const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))
     const rect = row.getBoundingClientRect()
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + 8, clientY: rect.top + 4 }))
   })()`
+
+  // The menu listens for `keydown` on the window in the capture phase, so a
+  // key event dispatched on the document with `bubbles: true` reaches it.
+  const pressMenuKey = async (key) => {
+    const prevented = await cdp.eval(`(() => {
+      const event = new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true })
+      document.dispatchEvent(event)
+      return event.defaultPrevented
+    })()`)
+    // The menu re-registers its handler after every state change, so give
+    // the renderer a moment before the next key is pressed.
+    await sleep(120)
+    return prevented
+  }
+  const menuSelection = `(() => {
+    const items = [...document.querySelectorAll('.file-context-menu-item')]
+    return {
+      index: items.findIndex((item) => item.classList.contains('selected')),
+      count: items.length,
+      labels: items.map((item) => item.textContent)
+    }
+  })()`
+  const selectedIndex = async () => (await cdp.eval(menuSelection)).index
+  /** Poll until the highlighted item is the expected one, or give up. */
+  const waitForIndex = async (expected, timeoutMs = 3000) => {
+    const started = Date.now()
+    let index = -1
+    while (Date.now() - started < timeoutMs) {
+      index = await selectedIndex()
+      if (index === expected) return index
+      await sleep(60)
+    }
+    return index
+  }
 
   // Clicking the item itself must reach the bridge. The copy action is the
   // safe one to click: the open actions would launch other applications.
@@ -445,6 +511,48 @@ async function main() {
   if (process.platform === 'darwin') {
     const pastedFromMenu = await waitForClipboard('src/app.ts')
     check(pastedFromMenu === 'src/app.ts', `the menu item copies the project-relative path (${pastedFromMenu})`)
+  }
+
+  // The keyboard path: the arrow keys move the highlight and Enter runs the
+  // highlighted item.
+  await cdp.eval(openFileMenu)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens for the keyboard check')
+  const freshMenu = await cdp.eval(menuSelection)
+  check(freshMenu.count === 4, `the file menu offers four items (${freshMenu.count})`)
+  check(freshMenu.index === -1, 'nothing is highlighted when the menu opens')
+
+  check((await pressMenuKey('ArrowDown')) === true, 'the menu consumes the arrow key')
+  check((await waitForIndex(0)) === 0, 'ArrowDown highlights the first item')
+  await pressMenuKey('ArrowDown')
+  check((await waitForIndex(1)) === 1, 'ArrowDown moves to the next item')
+  await pressMenuKey('ArrowUp')
+  check((await waitForIndex(0)) === 0, 'ArrowUp moves to the previous item')
+  await pressMenuKey('ArrowUp')
+  check((await waitForIndex(3)) === 3, 'ArrowUp wraps around to the last item')
+  await pressMenuKey('ArrowDown')
+  check((await waitForIndex(0)) === 0, 'ArrowDown wraps around to the first item')
+
+  // With nothing highlighted, "up" starts at the last item.
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the menu before the Enter check')
+  await cdp.eval(openFileMenu)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu reopens for the Enter check')
+  check((await selectedIndex()) === -1, 'the reopened menu highlights nothing')
+  await pressMenuKey('ArrowUp')
+  check((await waitForIndex(3)) === 3, 'ArrowUp with nothing highlighted starts at the last item')
+  const keyboardLabels = (await cdp.eval(menuSelection)).labels
+  check(
+    keyboardLabels[3].includes('Copy Relative Path'),
+    `the last item is "Copy Relative Path" (${keyboardLabels[3]})`
+  )
+  if (process.platform === 'darwin') {
+    execFileSync('pbcopy', { input: 'tuo-ui-sentinel' })
+  }
+  await pressMenuKey('Enter')
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Enter runs the item and closes the menu')
+  if (process.platform === 'darwin') {
+    const pastedFromKeyboard = await waitForClipboard('src/app.ts')
+    check(pastedFromKeyboard === 'src/app.ts', `Enter copies the project-relative path (${pastedFromKeyboard})`)
   }
 
   await cdp.eval(openFileMenu)
@@ -524,13 +632,37 @@ async function main() {
   })()`)
   await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens in beta')
 
+  // The project switch is programmatic on purpose: clicking the sidebar
+  // would close the menu through the window-level pointerdown handler
+  // before the project changed, so the effect in FilePane would not be
+  // covered by the assertion below.
+  const projectIds = await cdp.eval(`(async () => {
+    const snapshot = await window.agent.getSnapshot()
+    return {
+      alpha: snapshot.projects.find((project) => project.name === 'alpha')?.id ?? '',
+      beta: snapshot.projects.find((project) => project.name === 'beta')?.id ?? ''
+    }
+  })()`)
+  await cdp.eval(`window.agent.selectProject(${JSON.stringify(projectIds.alpha)}).then((snapshot) => snapshot.activeProjectId)`)
+  await waitFor(() => cdp.eval(`document.querySelector('.file-pane-project')?.textContent === 'alpha'`), 'back to alpha')
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'the context menu closes when the project changes')
+
+  // The closed menu must not come back with the project: the stale menu
+  // state is dropped by the project effect in FilePane.
+  await cdp.eval(`window.agent.selectProject(${JSON.stringify(projectIds.beta)}).then((snapshot) => snapshot.activeProjectId)`)
+  await waitFor(() => cdp.eval(`document.querySelector('.file-pane-project')?.textContent === 'beta'`), 'back to beta')
+  check(
+    await cdp.eval(`!document.querySelector('.file-context-menu')`),
+    'the closed menu does not reappear when the project comes back'
+  )
+
   await cdp.eval(`(() => {
     const select = [...document.querySelectorAll('.project-select')].find((el) => el.textContent.includes('alpha'))
     select.click()
   })()`)
   await waitFor(() => cdp.eval(`document.querySelector('.file-pane-project')?.textContent === 'alpha'`), 'back to alpha')
   await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'README.md')`), 'alpha files reloaded')
-  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'the context menu closes when the project changes')
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'the context menu stays closed after the sidebar switch')
 
   await cdp.eval(`(() => {
     const group = [...document.querySelectorAll('.project-group')].find((el) => el.querySelector('.project-name')?.textContent === 'alpha')

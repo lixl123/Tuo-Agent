@@ -4,6 +4,10 @@
   position: fixed;
   z-index: 60;
   min-width: 180px;
+  /* A long file name must not stretch the menu past the window edge: the
+     cap keeps the box inside the viewport, and the title below then has to
+     ellipsise instead of widening the menu. */
+  max-width: min(320px, calc(100vw - 16px));
   padding: 4px;
   border: 0.5px solid var(--ds-border-l2);
   border-radius: var(--ds-radius-lg);

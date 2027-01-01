@@ -1,10 +1,12 @@
 # 文件面板右键菜单设计
 
-- 版本：1.1
+- 版本：1.2
 - 状态：待评审
 - 最后更新：2027-01-01
 
 > 1.1 修订：把三个动作的 OS 调用移到新的 `src/main/file-actions.ts`（`shell`/`clipboard` 依赖注入），使分支语义可被无头测试验证；菜单样式改放 `FileContextMenu.css`，跟仓库既有的按组件拆样式约定一致。
+>
+> 1.2 修订：修正与代码不符的命名——解析结果是 `ResolvedFilePath`（在 `src/shared/protocol.ts`），`src/main/project-files.ts` 的函数叫 `resolveProjectEntry(root, relativePath)`，`src/main/workspace.ts` 的方法叫 `resolveProjectPath(projectId, relativePath)`；无头测试走的是 `service2.resolveProjectPath`。
 
 ## 1. 意图
 
@@ -94,10 +96,10 @@ IPC 通道：
 
 ### 5.2 主进程
 
-`src/main/project-files.ts` 增加一个解析函数，复用已有的 `resolveInsideRoot`：
+`src/shared/protocol.ts` 放解析结果类型，`src/main/project-files.ts` 增加一个解析函数，复用已有的 `resolveInsideRoot`：
 
 ```ts
-export interface ResolvedProjectEntry {
+export interface ResolvedFilePath {
   /** 磁盘上的绝对路径。 */
   absolute: string
   /** 目标是目录时为 true。 */
@@ -105,11 +107,16 @@ export interface ResolvedProjectEntry {
   /** 项目内相对路径，`/` 分隔。 */
   relative: string
 }
-
-export async function resolveProjectEntry(root: string, relativePath: string): Promise<ResolvedProjectEntry>
 ```
 
-`src/main/workspace.ts` 增加 `resolveProjectEntry(projectId, relativePath)`：按项目 id 找项目，调用上面的函数；项目不存在时返回错误码 `not_found`。
+```ts
+export async function resolveProjectEntry(
+  root: string,
+  relativePath?: string
+): Promise<ResolvedFilePath>
+```
+
+`src/main/workspace.ts` 增加 `resolveProjectPath(projectId, relativePath)`：按项目 id 找项目，调用上面的函数；项目不存在或解析失败时返回 `FilePathOutcome`，其中 `error` 是错误码 `not_found` 等。
 
 三个动作的 OS 调用放在新的 `src/main/file-actions.ts` 里，`shell` 与 `clipboard` 以依赖注入的方式传入，不在模块里直接 import electron：
 
@@ -153,7 +160,7 @@ export async function resolveProjectEntry(root: string, relativePath: string): P
 
 ### 5.4 验证
 
-- `scripts/verify-projects.mjs` 增加一节：直接调用 `resolveProjectEntry`，验证正常路径返回绝对路径与 `isDirectory`，`..` 穿越与绝对路径被拒。
+- `scripts/verify-projects.mjs` 增加一节：直接调用 `service2.resolveProjectPath(projectId, relativePath)`，验证正常路径返回绝对路径与 `isDirectory`，`..` 穿越与绝对路径被拒。
 - `scripts/verify-projects.mjs` 另加一节：用假的 `shell` / `clipboard` 驱动 `file-actions.ts` 的三个动作，验证文件走 `showItemInFolder`、目录走 `openPath`、绝对路径与相对路径各自落到剪贴板、未知项目与越界路径返回错误码。
 - `scripts/verify-ui.mjs` 增加一步：在文件行上派发 `contextmenu` 事件，断言 `.file-context-menu` 出现且包含「打开所在目录」，然后按 `Esc` 断言菜单关闭。
 - `npm run typecheck` 必须干净。

@@ -315,7 +315,9 @@ Expected: FAIL，三条新检查均为 `FAIL`。
   copyPath(request: CopyPathRequest): Promise<FilePathResult>
 ```
 
-- [ ] **Step 4: 在 `src/main/index.ts` 加三个 handler**
+- [ ] **Step 4: 在 `src/main/index.ts` 加三个 handler**（已被 spec v1.1 取代）
+
+代码没有把这三个 handler 写死在 `src/main/index.ts`，而是委托给新的 `src/main/file-actions.ts`：主进程只做 IPC 接线，把 `workspace`、`shell`、`clipboard` 注入给 `file-actions.ts` 的 `showInFolder` / `openWithDefault` / `copyPath`，「文件揭示 / 目录打开」这类分支决策才能被无头测试验证。下面这段是最初的写法，保留作对照：
 
 在 `ipcMain.handle(IPC.searchProjectFiles, ...)` 之后（`:179` 附近）插入：
 
@@ -539,7 +541,9 @@ Expected: FAIL，`timed out waiting for context menu opens`（菜单还不存在
   'menu.copyRelative': '复制相对路径',
 ```
 
-- [ ] **Step 4: 新建 `src/renderer/src/components/FileContextMenu.tsx`**
+- [ ] **Step 4: 新建 `src/renderer/src/components/FileContextMenu.tsx`**（滚动监听的写法已被取代）
+
+代码里滚动监听这样找滚动容器：`menuRef.current?.closest('.file-pane')?.querySelector('.file-pane-body')`。下面这段用的 `closest('.file-pane-body')` 永远匹配不到——菜单是滚动容器的兄弟节点，不是它的后代。
 
 内容：
 
@@ -699,7 +703,9 @@ export function FileContextMenu(props: FileContextMenuProps): React.JSX.Element 
 }
 ```
 
-- [ ] **Step 5: 在 `src/renderer/src/styles.css` 加样式**
+- [ ] **Step 5: 在 `src/renderer/src/styles.css` 加样式**（已被 spec v1.1 取代）
+
+样式没有写进 `src/renderer/src/styles.css`，而是单独放在 `src/renderer/src/components/FileContextMenu.css`，由组件自己 `import './FileContextMenu.css'`，跟 `ImageAttachments.css`、`SettingsDialog.css` 同一套约定。下面这段是最初的写法，保留作对照：
 
 在 `.file-row` 那一段（`:2164`）之前插入：
 
