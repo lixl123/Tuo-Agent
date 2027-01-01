@@ -10,6 +10,7 @@ import type {
   CustomProvider,
   FileListRequest,
   FileListResult,
+  FilePathOutcome,
   FileSearchRequest,
   FileSearchResult,
   ImageAttachment,
@@ -25,7 +26,7 @@ import type {
   WorkspaceEvent
 } from '../shared/protocol.js'
 import { CustomProviderStore, findPreset } from './custom-providers.js'
-import { fileErrorCode, listProjectDirectory, searchProjectFiles } from './project-files.js'
+import { fileErrorCode, listProjectDirectory, resolveProjectEntry, searchProjectFiles } from './project-files.js'
 import {
   ProjectStore,
   type StoredProject,
@@ -541,6 +542,28 @@ export class WorkspaceService {
       return { entries: result.entries, truncated: result.truncated }
     } catch (error) {
       return { entries: [], truncated: false, error: fileErrorCode(error) }
+    }
+  }
+
+  /**
+   * Resolve a project-relative path to an absolute location on disk. Used by
+   * the file pane's context menu, so every path is validated the same way
+   * directory listings are.
+   */
+  async resolveProjectPath(projectId: string, relativePath = ''): Promise<FilePathOutcome> {
+    const project = projectId ? this.projects.get(projectId) : undefined
+    if (!project) {
+      return { error: 'not_found' }
+    }
+    try {
+      const resolved = await resolveProjectEntry(project.path, relativePath)
+      return {
+        absolute: resolved.absolute,
+        isDirectory: resolved.isDirectory,
+        relative: resolved.relative
+      }
+    } catch (error) {
+      return { error: fileErrorCode(error) }
     }
   }
 

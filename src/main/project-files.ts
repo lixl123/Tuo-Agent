@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { FileErrorCode, FileNode } from '../shared/protocol.js'
+import type { FileErrorCode, FileNode, ResolvedFilePath } from '../shared/protocol.js'
 
 /** Entries the file pane never shows: version control metadata, caches and dependencies. */
 export const NOISE_NAMES: ReadonlySet<string> = new Set([
@@ -122,6 +122,31 @@ export function fileErrorCode(error: unknown): FileErrorCode {
   if (code === 'EACCES' || code === 'EPERM') return 'denied'
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'not_found'
   return 'unreadable'
+}
+
+/**
+ * Resolve a relative path inside a project root to an absolute location on
+ * disk. The path is validated the same way directory listings are, so
+ * absolute paths, `..` traversal and escaping symlinks are rejected. The
+ * returned absolute path is the real path, which keeps `/tmp` and
+ * `/private/tmp` style differences out of the caller's way.
+ */
+export async function resolveProjectEntry(
+  root: string,
+  relativePath = ''
+): Promise<ResolvedFilePath> {
+  const target = await resolveInsideRoot(root, relativePath)
+  let stats
+  try {
+    stats = await fs.stat(target.targetReal)
+  } catch (error) {
+    throw mapFsError(error)
+  }
+  return {
+    absolute: target.targetReal,
+    isDirectory: stats.isDirectory(),
+    relative: target.relative
+  }
 }
 
 /**

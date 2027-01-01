@@ -350,6 +350,42 @@ export interface FileSearchResult {
   error?: FileErrorCode
 }
 
+/** A project path resolved to a concrete location on disk. */
+export interface ResolvedFilePath {
+  /** Absolute path on disk. */
+  absolute: string
+  /** True when the path points at a directory. */
+  isDirectory: boolean
+  /** Path relative to the project root, using `/` separators. */
+  relative: string
+}
+
+/** Outcome of resolving a project path; `error` is set when it failed. */
+export interface FilePathOutcome extends Partial<ResolvedFilePath> {
+  error?: FileErrorCode
+}
+
+/** A path inside a project, addressed by its relative path. */
+export interface FilePathRequest {
+  projectId: string
+  /** Path relative to the project root, using `/` separators. */
+  path: string
+}
+
+/** Result of a main-process file action. */
+export interface FilePathResult {
+  /** True when the action succeeded. */
+  ok: boolean
+  /** Present when the action failed. */
+  error?: FileErrorCode
+}
+
+/** Copy a project path to the clipboard, absolute or relative. */
+export interface CopyPathRequest extends FilePathRequest {
+  /** `absolute` = full path on disk, `relative` = path inside the project. */
+  form: 'absolute' | 'relative'
+}
+
 export const IPC = {
   snapshot: 'workspace:snapshot',
   pickProjectFolder: 'workspace:pick-project-folder',

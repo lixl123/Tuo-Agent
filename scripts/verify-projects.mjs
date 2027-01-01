@@ -685,6 +685,55 @@ async function main() {
     const listingUnknown = await service2.listProjectFiles({ projectId: 'missing-project', path: '' })
     check(listingUnknown.error === 'not_found', 'unknown project returns not_found')
 
+    section('Resolving project paths for the file context menu')
+
+    const readmeReal = fs.realpathSync(path.join(projectFiles, 'README.md'))
+    const resolvedReadme = await service2.resolveProjectPath(filesProject.id, 'README.md')
+    check(
+      resolvedReadme.error === undefined &&
+        resolvedReadme.absolute === readmeReal &&
+        resolvedReadme.isDirectory === false &&
+        resolvedReadme.relative === 'README.md',
+      'a file resolves to its absolute path on disk'
+    )
+
+    const srcReal = fs.realpathSync(path.join(projectFiles, 'src'))
+    const resolvedSrc = await service2.resolveProjectPath(filesProject.id, 'src')
+    check(
+      resolvedSrc.error === undefined &&
+        resolvedSrc.absolute === srcReal &&
+        resolvedSrc.isDirectory === true &&
+        resolvedSrc.relative === 'src',
+      'a directory resolves to its absolute path and is flagged as a directory'
+    )
+
+    const resolvedNested = await service2.resolveProjectPath(filesProject.id, 'src/nested/x.txt')
+    check(
+      resolvedNested.error === undefined &&
+        resolvedNested.relative === 'src/nested/x.txt' &&
+        resolvedNested.isDirectory === false,
+      'nested relative paths resolve'
+    )
+
+    for (const badPath of ['..', '../outside', 'src/../../outside', '/etc', outsideDir, 'escape-link', 'src/escape-dir']) {
+      const bad = await service2.resolveProjectPath(filesProject.id, badPath)
+      check(
+        bad.error === 'outside' && bad.absolute === undefined,
+        `path "${badPath}" is rejected as outside the project`
+      )
+    }
+
+    const resolvedMissing = await service2.resolveProjectPath(filesProject.id, 'nope.txt')
+    check(
+      resolvedMissing.error === 'not_found' && resolvedMissing.absolute === undefined,
+      'a missing file returns not_found'
+    )
+    const resolvedUnknownProject = await service2.resolveProjectPath('missing-project', 'README.md')
+    check(
+      resolvedUnknownProject.error === 'not_found' && resolvedUnknownProject.absolute === undefined,
+      'an unknown project returns not_found'
+    )
+
     // File search for the composer's `@` mention menu.
     const searchAll = await service2.searchProjectFiles({ projectId: filesProject.id, query: '' })
     const searchPaths = searchAll.entries.map((entry) => entry.path)
