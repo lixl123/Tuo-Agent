@@ -60,7 +60,18 @@ jobs:
       # own (and it wants a GH_TOKEN); the publish job uploads the artifacts.
       - name: Package (macOS)
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac --config electron-builder.yml --publish never
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A secret that is not configured arrives as an empty string, and
+          # electron-builder reads an empty CSC_LINK as the path to a
+          # certificate file ("not a file") instead of "no signing identity".
+          # Unset the empty ones so it falls back to the ad-hoc signature the
+          # afterPack hook produces.
+          for var in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!var:-}" ]; then unset "$var"; fi
+          done
+          npx electron-builder --mac --config electron-builder.yml --publish never
 
       # An unsigned bundle makes macOS show "Tuo Agent 已损坏，无法打开" on the
       # user's machine, so fail the build instead of shipping it.
