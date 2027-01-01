@@ -9,7 +9,7 @@
  *
  * All folders it creates live in a temp directory and are removed afterwards.
  */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -334,6 +334,83 @@ async function main() {
   check(treeState.names.includes('app.ts') && treeState.names.includes('helper.ts'), 'nested folders expand lazily')
   check(/B/.test(treeState.appMeta) && /TS/.test(treeState.appMeta), `file meta shows size and extension (${treeState.appMeta})`)
 
+  console.log('\nFile context menu')
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))
+    const rect = row.getBoundingClientRect()
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + 8, clientY: rect.top + 4 }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens')
+  const fileMenuState = await cdp.eval(`({
+    title: document.querySelector('.file-context-menu-title')?.textContent ?? '',
+    items: [...document.querySelectorAll('.file-context-menu-item')].map((e) => e.textContent)
+  })`)
+  check(fileMenuState.title.includes('app.ts'), 'the context menu names the file it acts on')
+  check(fileMenuState.items.some((item) => item.includes('Open Containing Folder')), 'a file menu offers "Open Containing Folder"')
+  check(fileMenuState.items.some((item) => item.includes('Open with Default App')), 'a file menu offers "Open with Default App"')
+  check(fileMenuState.items.some((item) => item.includes('Copy Relative Path')), 'a file menu offers "Copy Relative Path"')
+  await cdp.screenshot(path.join(os.tmpdir(), 'tuo-ui-file-menu.png'))
+
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the context menu')
+
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-dir')].find((el) => el.textContent.includes('src'))
+    const rect = row.getBoundingClientRect()
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + 8, clientY: rect.top + 4 }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'directory context menu opens')
+  const dirMenuState = await cdp.eval(`({
+    items: [...document.querySelectorAll('.file-context-menu-item')].map((e) => e.textContent)
+  })`)
+  check(dirMenuState.items.some((item) => item.includes('Open in File Manager')), 'a folder menu offers "Open in File Manager"')
+  check(!dirMenuState.items.some((item) => item.includes('Open with Default App')), 'a folder menu does not offer "Open with Default App"')
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the folder menu')
+
+  const copied = await cdp.eval(`(async () => {
+    const snapshot = await window.agent.getSnapshot()
+    return window.agent.copyPath({ projectId: snapshot.activeProjectId, path: 'src/app.ts', form: 'relative' })
+  })()`)
+  check(copied.ok === true, 'copying a relative path succeeds')
+  if (process.platform === 'darwin') {
+    const pastedRelative = execFileSync('pbpaste', { encoding: 'utf8' }).trim()
+    check(pastedRelative === 'src/app.ts', `the clipboard holds the project-relative path (${pastedRelative})`)
+  }
+
+  const copiedOutside = await cdp.eval(`(async () => {
+    const snapshot = await window.agent.getSnapshot()
+    return window.agent.copyPath({ projectId: snapshot.activeProjectId, path: '../outside', form: 'relative' })
+  })()`)
+  check(copiedOutside.ok === false && copiedOutside.error === 'outside', 'copying a path outside the project is refused')
+
+  const copiedAbsolute = await cdp.eval(`(async () => {
+    const snapshot = await window.agent.getSnapshot()
+    return window.agent.copyPath({ projectId: snapshot.activeProjectId, path: 'src/app.ts', form: 'absolute' })
+  })()`)
+  check(copiedAbsolute.ok === true, 'copying an absolute path succeeds')
+  if (process.platform === 'darwin') {
+    const pastedAbsolute = execFileSync('pbpaste', { encoding: 'utf8' }).trim()
+    check(pastedAbsolute.endsWith('/src/app.ts'), `the clipboard holds the absolute path (${pastedAbsolute})`)
+  }
+
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))
+    const rect = row.getBoundingClientRect()
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: window.innerWidth - 2, clientY: window.innerHeight - 2 }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'edge context menu opens')
+  const edgeMenu = await cdp.eval(`(() => {
+    const rect = document.querySelector('.file-context-menu').getBoundingClientRect()
+    return { right: rect.right, bottom: rect.bottom, width: window.innerWidth, height: window.innerHeight }
+  })()`)
+  check(
+    edgeMenu.right <= edgeMenu.width && edgeMenu.bottom <= edgeMenu.height,
+    'the context menu stays inside the window when it is opened at an edge'
+  )
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'Escape closes the edge menu')
+
   console.log('\nRefresh and collapse file pane')
   await cdp.eval(`document.querySelector('.file-pane-actions .icon-button').click()`)
   await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'helper.ts')`), 'refresh reloads expanded dirs')
@@ -360,11 +437,19 @@ async function main() {
   check(betaState.fileNames.includes('notes.txt') && betaState.fileNames.includes('lib') && !betaState.fileNames.includes('README.md'), 'switching project refreshes the file pane')
 
   await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('notes.txt'))
+    const rect = row.getBoundingClientRect()
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left + 8, clientY: rect.top + 4 }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.file-context-menu')`), 'context menu opens in beta')
+
+  await cdp.eval(`(() => {
     const select = [...document.querySelectorAll('.project-select')].find((el) => el.textContent.includes('alpha'))
     select.click()
   })()`)
   await waitFor(() => cdp.eval(`document.querySelector('.file-pane-project')?.textContent === 'alpha'`), 'back to alpha')
   await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'README.md')`), 'alpha files reloaded')
+  await waitFor(() => cdp.eval(`!document.querySelector('.file-context-menu')`), 'the context menu closes when the project changes')
 
   await cdp.eval(`(() => {
     const group = [...document.querySelectorAll('.project-group')].find((el) => el.querySelector('.project-name')?.textContent === 'alpha')

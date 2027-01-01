@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FileErrorCode, FileNode, Project } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
+import { FileContextMenu } from './FileContextMenu.js'
 import { FileTypeIcon } from './FileTypeIcon.js'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
@@ -64,6 +65,9 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
   const [root, setRoot] = useState<DirState>({ status: 'loading', entries: [] })
   const [children, setChildren] = useState<Record<string, DirState>>({})
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [menu, setMenu] = useState<{ projectId: string; node: FileNode; x: number; y: number } | null>(
+    null
+  )
   const generationRef = useRef(0)
 
   const loadRoot = useCallback(async () => {
@@ -124,6 +128,12 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
     }
   }, [loadRoot])
 
+  // A menu that stays open across a project switch would point at the old
+  // project, so close it when the project changes.
+  useEffect(() => {
+    setMenu(null)
+  }, [projectId])
+
   const refresh = useCallback(() => {
     if (!projectId) return
     const generation = ++generationRef.current
@@ -168,6 +178,15 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
     [projectId, expanded, children, loadChild]
   )
 
+  const openMenu = useCallback(
+    (node: FileNode, event: React.MouseEvent): void => {
+      event.preventDefault()
+      if (!projectId) return
+      setMenu({ projectId, node, x: event.clientX, y: event.clientY })
+    },
+    [projectId]
+  )
+
   const renderEntries = (entries: FileNode[], depth: number): React.ReactNode =>
     entries.map((node) => {
       const indent = 10 + depth * 14
@@ -181,6 +200,7 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
               className={`file-row file-row-dir ${isOpen ? 'open' : ''}`}
               style={{ paddingLeft: indent }}
               onClick={() => toggleDir(node)}
+              onContextMenu={(event) => openMenu(node, event)}
               aria-expanded={isOpen}
               title={node.name}
             >
@@ -246,7 +266,12 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
       }
 
       return (
-        <div className="file-row file-row-file" key={node.path} style={{ paddingLeft: indent }}>
+        <div
+          className="file-row file-row-file"
+          key={node.path}
+          style={{ paddingLeft: indent }}
+          onContextMenu={(event) => openMenu(node, event)}
+        >
           <span className="file-chevron-spacer" />
           <FileTypeIcon extension={node.extension} />
           <span className="file-name truncate" title={node.name}>
@@ -339,6 +364,15 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
           <div className="file-tree">{renderEntries(root.entries, 0)}</div>
         )}
       </div>
+
+      {menu && project && menu.projectId === project.id ? (
+        <FileContextMenu
+          projectId={project.id}
+          node={menu.node}
+          position={{ x: menu.x, y: menu.y }}
+          onClose={() => setMenu(null)}
+        />
+      ) : null}
     </aside>
   )
 }
