@@ -1,8 +1,10 @@
 # 文件面板右键菜单设计
 
-- 版本：1.0
+- 版本：1.1
 - 状态：待评审
 - 最后更新：2027-01-01
+
+> 1.1 修订：把三个动作的 OS 调用移到新的 `src/main/file-actions.ts`（`shell`/`clipboard` 依赖注入），使分支语义可被无头测试验证；菜单样式改放 `FileContextMenu.css`，跟仓库既有的按组件拆样式约定一致。
 
 ## 1. 意图
 
@@ -109,11 +111,13 @@ export async function resolveProjectEntry(root: string, relativePath: string): P
 
 `src/main/workspace.ts` 增加 `resolveProjectEntry(projectId, relativePath)`：按项目 id 找项目，调用上面的函数；项目不存在时返回错误码 `not_found`。
 
-`src/main/index.ts` 承担 OS 调用（与 AGENTS.md 里「原生对话框、剪贴板」归属一致）：
+三个动作的 OS 调用放在新的 `src/main/file-actions.ts` 里，`shell` 与 `clipboard` 以依赖注入的方式传入，不在模块里直接 import electron：
 
 - `files:show-in-folder`：解析成功且目标是目录 → `shell.openPath(absolute)`；目标是文件 → `shell.showItemInFolder(absolute)`（在访达/资源管理器中打开父目录并选中该文件）。
 - `files:open-with-default`：`shell.openPath(absolute)`。
 - `files:copy-path`：`absolute` 用解析出的绝对路径，`relative` 用解析出的相对路径；`clipboard.writeText(text)`。
+
+`src/main/index.ts` 只保留 IPC 接线（`ipcMain.handle` → 调用 `file-actions.ts` 的函数，并把 `workspace`、`shell`、`clipboard` 传进去）。这样「文件揭示 / 目录打开」这类分支决策可以被无头测试用假 `shell` 直接验证，而不只是断言源码里出现过某个字符串。
 
 三个通道都返回 `FilePathResult`；路径不存在时返回 `not_found`，越界时返回 `outside`。
 
@@ -145,11 +149,12 @@ export async function resolveProjectEntry(root: string, relativePath: string): P
 | `menu.copyRelative` | Copy Relative Path | 复制相对路径 |
 | `menu.title` | File actions | 文件操作 |
 
-`src/renderer/src/styles.css` 增加 `.file-context-menu` 及子元素样式，只用 `--ds-bg-menu`、`--ds-border-l2`、`--ds-radius-lg`、`--ds-label-primary/secondary`、`--ds-brand-soft` 等既有变量，风格对齐 `.composer-menu`。
+`src/renderer/src/components/FileContextMenu.css` 增加 `.file-context-menu` 及子元素样式（组件内 `import './FileContextMenu.css'`，与 `ImageAttachments.css`、`SettingsDialog.css` 同一套约定），只用 `--ds-bg-menu`、`--ds-border-l2`、`--ds-radius-lg`、`--ds-label-primary/secondary`、`--ds-brand-soft` 等既有变量，风格对齐 `.composer-menu`。
 
 ### 5.4 验证
 
 - `scripts/verify-projects.mjs` 增加一节：直接调用 `resolveProjectEntry`，验证正常路径返回绝对路径与 `isDirectory`，`..` 穿越与绝对路径被拒。
+- `scripts/verify-projects.mjs` 另加一节：用假的 `shell` / `clipboard` 驱动 `file-actions.ts` 的三个动作，验证文件走 `showItemInFolder`、目录走 `openPath`、绝对路径与相对路径各自落到剪贴板、未知项目与越界路径返回错误码。
 - `scripts/verify-ui.mjs` 增加一步：在文件行上派发 `contextmenu` 事件，断言 `.file-context-menu` 出现且包含「打开所在目录」，然后按 `Esc` 断言菜单关闭。
 - `npm run typecheck` 必须干净。
 
