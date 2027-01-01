@@ -4,11 +4,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentHost } from './agent-host.js'
+import { WorkspaceService } from './workspace.js'
 import {
   IPC,
   type AddCustomModelRequest,
-  type AgentUiEvent,
   type AppInfo,
+  type FileListRequest,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type PromptRequest,
@@ -27,11 +28,29 @@ const devIcon = path.join(currentDir, '../../build/icon.png')
 // real product name in dev as well.
 app.setName('Tuo Agent')
 
-// The app owns its own config directory so user-added models never rewrite
-// the user's `~/.pi/agent` configuration.
-const agentHost = new AgentHost({ configDir: () => app.getPath('userData') })
+// Test/dev override so automated smoke runs never touch the real user data.
+const userDataOverride = process.env.HR_USER_DATA
+if (userDataOverride) {
+  app.setPath('userData', path.resolve(userDataOverride))
+}
+
+// Optional CDP endpoint for inspecting or screenshotting the renderer in dev.
+const debuggingPort = process.env.REMOTE_DEBUGGING_PORT
+if (debuggingPort) {
+  app.commandLine.appendSwitch('remote-debugging-port', debuggingPort)
+}
+
+const configDir = (): string => app.getPath('userData')
+
+// The app owns its own config directory so projects, sessions and user-added
+// models never rewrite the user's `~/.pi/agent` configuration.
+const workspace = new WorkspaceService({
+  configDir,
+  createHost: () => new AgentHost({ configDir }),
+  emitAgentEvent: (envelope) => sendToRenderer(IPC.event, envelope),
+  emitWorkspaceEvent: (event) => sendToRenderer(IPC.workspaceEvent, event)
+})
 let mainWindow: BrowserWindow | null = null
-let workspace = process.cwd()
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -87,42 +106,90 @@ function createWindow(): void {
   })
 }
 
-function sendToRenderer(event: AgentUiEvent): void {
+function sendToRenderer(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(IPC.event, event)
+    mainWindow.webContents.send(channel, payload)
   }
 }
 
-agentHost.onEvent(sendToRenderer)
-
 function registerIpc(): void {
-  ipcMain.handle(IPC.prompt, async (_event, request: PromptRequest) => {
-    await agentHost.prompt(
-      request?.text ?? '',
-      request?.behavior ?? 'followUp',
-      request?.images ?? []
-    )
-  })
+  // --- projects & sessions -------------------------------------------
+  ipcMain.handle(IPC.snapshot, async () => workspace.getSnapshot())
 
-  ipcMain.handle(IPC.abort, async () => {
-    await agentHost.abort()
-  })
-
-  ipcMain.handle(IPC.state, async () => agentHost.state())
-
-  ipcMain.handle(IPC.newSession, async () => {
-    await agentHost.start(workspace)
-  })
-
-  ipcMain.handle(IPC.pickWorkspace, async () => {
+  ipcMain.handle(IPC.pickProjectFolder, async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
-      title: 'Select workspace folder',
+      title: 'Add project folder',
       properties: ['openDirectory', 'createDirectory']
     })
-    if (result.canceled || result.filePaths.length === 0) return agentHost.state()
-    workspace = result.filePaths[0]
-    await agentHost.start(workspace)
-    return agentHost.state()
+    if (result.canceled || result.filePaths.length === 0) return null
+    return workspace.addProject(result.filePaths[0])
+  })
+
+  ipcMain.handle(IPC.addProject, async (_event, folderPath: string) => {
+    try {
+      return await workspace.addProject(folderPath)
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error))
+    }
+  })
+
+  ipcMain.handle(IPC.removeProject, async (_event, projectId: string) => {
+    return workspace.removeProject(projectId)
+  })
+
+  ipcMain.handle(IPC.renameProject, async (_event, projectId: string, name: string) => {
+    try {
+      return await workspace.renameProject(projectId, name)
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error))
+    }
+  })
+
+  ipcMain.handle(IPC.selectProject, async (_event, projectId: string) => {
+    return workspace.selectProject(projectId)
+  })
+
+  ipcMain.handle(IPC.createSession, async (_event, projectId: string, title?: string) => {
+    return workspace.createSession(projectId, title)
+  })
+
+  ipcMain.handle(IPC.renameSession, async (_event, sessionId: string, title: string) => {
+    try {
+      return await workspace.renameSession(sessionId, title)
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error))
+    }
+  })
+
+  ipcMain.handle(IPC.deleteSession, async (_event, sessionId: string) => {
+    return workspace.deleteSession(sessionId)
+  })
+
+  ipcMain.handle(IPC.selectSession, async (_event, sessionId: string) => {
+    return workspace.selectSession(sessionId)
+  })
+
+  ipcMain.handle(IPC.listProjectFiles, async (_event, request: FileListRequest) => {
+    return workspace.listProjectFiles(request)
+  })
+
+  // --- agent sessions ------------------------------------------------
+  ipcMain.handle(IPC.prompt, async (_event, sessionId: string, request: PromptRequest) => {
+    await workspace.prompt(sessionId, request ?? { text: '' })
+  })
+
+  ipcMain.handle(IPC.abort, async (_event, sessionId: string) => {
+    await workspace.abort(sessionId)
+  })
+
+  ipcMain.handle(IPC.state, async (_event, sessionId?: string) => workspace.getState(sessionId))
+
+  ipcMain.handle(IPC.setModel, async (_event, sessionId: string, provider: string, modelId: string) => {
+    await workspace.setModel(sessionId, provider, modelId)
+  })
+
+  ipcMain.handle(IPC.setThinkingLevel, async (_event, sessionId: string, level: string) => {
+    await workspace.setThinkingLevel(sessionId, level)
   })
 
   ipcMain.handle(IPC.demoImage, async (): Promise<ImageAttachment | null> => {
@@ -147,17 +214,9 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.checkUpdate, async (): Promise<UpdateInfo> => checkForUpdate())
 
-  ipcMain.handle(IPC.listModels, async () => agentHost.listModels())
+  ipcMain.handle(IPC.listModels, async () => workspace.listModels())
 
-  ipcMain.handle(IPC.setModel, async (_event, provider: string, modelId: string) => {
-    await agentHost.setModel(provider, modelId)
-  })
-
-  ipcMain.handle(IPC.setThinkingLevel, async (_event, level: string) => {
-    await agentHost.setThinkingLevel(level)
-  })
-
-  ipcMain.handle(IPC.listCustomProviders, async () => agentHost.listCustomProviders())
+  ipcMain.handle(IPC.listCustomProviders, async () => workspace.listCustomProviders())
 
   // The renderer may not talk to the network, so the "add model" form asks
   // the main process to fetch the provider's model list. The API key travels
@@ -165,7 +224,7 @@ function registerIpc(): void {
   // back to the renderer.
   ipcMain.handle(IPC.listProviderModels, async (_event, request: ListProviderModelsRequest) => {
     try {
-      return await agentHost.listProviderModels(request)
+      return await workspace.listProviderModels(request)
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : String(error))
     }
@@ -173,14 +232,14 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.addCustomModel, async (_event, request: AddCustomModelRequest) => {
     try {
-      return await agentHost.addCustomModel(request)
+      return await workspace.addCustomModel(request)
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : String(error))
     }
   })
 
   ipcMain.handle(IPC.removeCustomModel, async (_event, providerId: string, modelId: string) => {
-    return agentHost.removeCustomModel(providerId, modelId)
+    return workspace.removeCustomModel(providerId, modelId)
   })
 
   ipcMain.handle(IPC.pickImages, async (): Promise<ImageAttachment[]> => {
@@ -234,15 +293,30 @@ app.whenReady().then(async () => {
     app.dock?.setIcon(devIcon)
   }
   registerIpc()
+  // Restore projects and the selected session before the window loads, so the
+  // renderer's first snapshot already has the saved workspace.
+  await workspace.init()
   createWindow()
 
-  // The agent runs inside the folder the app was started from.
-  await agentHost.start(workspace)
-
   // Optional headless smoke check: HR_SMOKE_PROMPT="..." sends a prompt on startup.
+  // When no project exists yet, the folder the app was started from is added.
   const smokePrompt = process.env.HR_SMOKE_PROMPT
   if (smokePrompt) {
-    setTimeout(() => void agentHost.prompt(smokePrompt), 500)
+    setTimeout(() => {
+      void (async () => {
+        let snapshot = await workspace.getSnapshot()
+        if (!snapshot.activeSessionId) {
+          try {
+            snapshot = await workspace.addProject(process.cwd())
+          } catch {
+            return
+          }
+        }
+        if (snapshot.activeSessionId) {
+          await workspace.prompt(snapshot.activeSessionId, { text: smokePrompt })
+        }
+      })()
+    }, 500)
   }
 
   app.on('activate', () => {
@@ -255,7 +329,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', async () => {
-  await agentHost.stop()
+  await workspace.dispose()
 })
 
 /** Where the releases live; the update check reads the newest one. */

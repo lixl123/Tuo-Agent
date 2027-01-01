@@ -1,4 +1,12 @@
-import type { AgentUiEvent, MessageRole, UsageInfo } from '../../shared/protocol.js'
+import type {
+  AgentEventEnvelope,
+  AgentUiEvent,
+  AppSnapshot,
+  MessageRole,
+  Project,
+  SessionMeta,
+  UsageInfo
+} from '../../shared/protocol.js'
 
 export interface MessageEntry {
   kind: 'message'
@@ -186,6 +194,137 @@ export function reducer(state: ChatState, event: AgentUiEvent): ChatState {
         steering: [],
         followUp: []
       }
+
+    default:
+      return state
+  }
+}
+
+
+/* ------------------------------------------------------------------
+   Multi-project / multi-session workspace state
+   ------------------------------------------------------------------ */
+
+export interface SessionUi {
+  meta: SessionMeta
+  chat: ChatState
+}
+
+export interface WorkspaceUiState {
+  loaded: boolean
+  projects: Project[]
+  sessions: Record<string, SessionUi>
+  sessionOrder: string[]
+  activeProjectId: string | null
+  activeSessionId: string | null
+}
+
+export const initialWorkspaceState: WorkspaceUiState = {
+  loaded: false,
+  projects: [],
+  sessions: {},
+  sessionOrder: [],
+  activeProjectId: null,
+  activeSessionId: null
+}
+
+export type WorkspaceAction =
+  | { type: 'snapshot'; snapshot: AppSnapshot }
+  | { type: 'agentEvent'; envelope: AgentEventEnvelope }
+
+/** Merge a full snapshot into the UI state without discarding chat entries. */
+function mergeSnapshot(state: WorkspaceUiState, snapshot: AppSnapshot): WorkspaceUiState {
+  const nextSessions: Record<string, SessionUi> = {}
+  const order: string[] = []
+
+  for (const summary of snapshot.sessions) {
+    const existing = state.sessions[summary.id]
+    const meta: SessionMeta = {
+      id: summary.id,
+      projectId: summary.projectId,
+      title: summary.title,
+      createdAt: summary.createdAt,
+      updatedAt: summary.updatedAt
+    }
+    const live = summary.state
+    let chat: ChatState
+    if (existing) {
+      chat = {
+        ...existing.chat,
+        running: live.running,
+        ready: live.ready,
+        model: live.model,
+        thinkingLevel: live.thinkingLevel,
+        tools: live.tools,
+        cwd: live.cwd,
+        error: live.error,
+        steering: live.running ? existing.chat.steering : [],
+        followUp: live.running ? existing.chat.followUp : []
+      }
+    } else {
+      chat = {
+        ...initialState,
+        running: live.running,
+        ready: live.ready,
+        model: live.model,
+        thinkingLevel: live.thinkingLevel,
+        tools: live.tools,
+        cwd: live.cwd,
+        error: live.error,
+        entries: live.error
+          ? [{ kind: 'notice', id: `notice-${summary.id}`, text: live.error, tone: 'error' }]
+          : []
+      }
+    }
+    nextSessions[summary.id] = { meta, chat }
+    order.push(summary.id)
+  }
+
+  return {
+    loaded: true,
+    projects: snapshot.projects,
+    sessions: nextSessions,
+    sessionOrder: order,
+    activeProjectId: snapshot.activeProjectId,
+    activeSessionId: snapshot.activeSessionId
+  }
+}
+
+export function workspaceReducer(
+  state: WorkspaceUiState,
+  action: WorkspaceAction
+): WorkspaceUiState {
+  switch (action.type) {
+    case 'snapshot':
+      return mergeSnapshot(state, action.snapshot)
+
+    case 'agentEvent': {
+      const { sessionId, projectId, event } = action.envelope
+      const existing = state.sessions[sessionId]
+      if (!existing) {
+        const meta: SessionMeta = {
+          id: sessionId,
+          projectId,
+          title: '',
+          createdAt: 0,
+          updatedAt: 0
+        }
+        const chat = reducer(initialState, event)
+        return {
+          ...state,
+          sessions: { ...state.sessions, [sessionId]: { meta, chat } },
+          sessionOrder: state.sessionOrder.includes(sessionId)
+            ? state.sessionOrder
+            : [...state.sessionOrder, sessionId]
+        }
+      }
+      const chat = reducer(existing.chat, event)
+      if (chat === existing.chat) return state
+      return {
+        ...state,
+        sessions: { ...state.sessions, [sessionId]: { ...existing, chat } }
+      }
+    }
 
     default:
       return state

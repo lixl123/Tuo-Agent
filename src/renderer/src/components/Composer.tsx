@@ -11,8 +11,10 @@ export interface ComposerProps {
   onChange: (value: string) => void
   onSubmit: (text: string, images: ImageAttachment[]) => void
   onStop: () => void
-  onPickWorkspace: () => void
+  onOpenProjects: () => void
   onOpenSettings: () => void
+  sessionId: string | null
+  projectName: string | null
   running: boolean
   model: string | null
   thinkingLevel: string | null
@@ -187,8 +189,8 @@ export function Composer(props: ComposerProps): React.JSX.Element {
           <button
             type="button"
             className="composer-chip"
-            onClick={props.onPickWorkspace}
-            title={props.workspace || t('composer.workspace')}
+            onClick={props.onOpenProjects}
+            title={props.workspace ? `${t('composer.workspace')}: ${props.workspace}` : t('composer.noWorkspace')}
           >
             <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
               <path
@@ -198,11 +200,18 @@ export function Composer(props: ComposerProps): React.JSX.Element {
                 strokeWidth="1.3"
               />
             </svg>
-            <span>{props.workspace ? shortPath(props.workspace) : t('composer.noWorkspace')}</span>
+            <span>
+              {props.projectName ??
+                (props.workspace ? shortPath(props.workspace) : t('composer.noWorkspace'))}
+            </span>
           </button>
 
-          <ModelSwitcher currentModel={props.model} onOpenSettings={props.onOpenSettings} />
-          <ThinkingSwitcher currentLevel={props.thinkingLevel} />
+          <ModelSwitcher
+            sessionId={props.sessionId}
+            currentModel={props.model}
+            onOpenSettings={props.onOpenSettings}
+          />
+          <ThinkingSwitcher sessionId={props.sessionId} currentLevel={props.thinkingLevel} />
           <span className="composer-chip static" title={t('composer.tools')}>
             {t('composer.toolsCount', { count: props.tools.length })}
           </span>

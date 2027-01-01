@@ -1,0 +1,713 @@
+/**
+ * Headless verification of the project/session/file-pane core. Compiles the
+ * main-process modules with tsc into a temp directory and drives them with a
+ * fake agent host, so no model API key or Electron window is needed.
+ *
+ *   node scripts/verify-projects.mjs
+ */
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const tscBin = path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc')
+
+let passed = 0
+let failed = 0
+const failures = []
+
+function check(condition, label) {
+  if (condition) {
+    passed += 1
+    console.log(`  ok   ${label}`)
+  } else {
+    failed += 1
+    failures.push(label)
+    console.log(`  FAIL ${label}`)
+  }
+}
+
+function section(title) {
+  console.log(`\n${title}`)
+}
+
+async function rejects(promise, pattern) {
+  try {
+    await promise
+    return false
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return pattern instanceof RegExp ? pattern.test(message) : message.includes(pattern)
+  }
+}
+
+function waitFor(predicate, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now()
+    const timer = setInterval(() => {
+      if (predicate()) {
+        clearInterval(timer)
+        resolve()
+      } else if (Date.now() - started > timeoutMs) {
+        clearInterval(timer)
+        reject(new Error('timed out waiting for condition'))
+      }
+    }, 5)
+  })
+}
+
+function buildModules(outDir) {
+  const args = [
+    tscBin,
+    path.join(repoRoot, 'src/main/project-store.ts'),
+    path.join(repoRoot, 'src/main/project-files.ts'),
+    path.join(repoRoot, 'src/main/workspace.ts'),
+    '--outDir',
+    outDir,
+    '--rootDir',
+    path.join(repoRoot, 'src'),
+    '--target',
+    'ES2022',
+    '--module',
+    'NodeNext',
+    '--moduleResolution',
+    'NodeNext',
+    '--lib',
+    'ES2023,DOM',
+    '--types',
+    'node',
+    '--skipLibCheck',
+    '--strict',
+    '--esModuleInterop',
+    '--allowSyntheticDefaultImports'
+  ]
+  execFileSync(process.execPath, args, { stdio: 'pipe' })
+  fs.writeFileSync(path.join(outDir, 'package.json'), '{"type":"module"}\n')
+}
+
+class FakeHost {
+  constructor(sessionId, projectId) {
+    this.sessionId = sessionId
+    this.projectId = projectId
+    this.listeners = new Set()
+    this.cwd = null
+    this.started = false
+    this.stopped = false
+    this.running = false
+    this.model = null
+    this.thinkingLevel = null
+    this.prompts = []
+    this.aborts = 0
+    this.modelsSet = []
+    this.refreshCount = 0
+    this.preferredCalls = []
+    this.holdPrompt = false
+    this.releasePrompt = null
+  }
+
+  onEvent(listener) {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  emit(event) {
+    for (const listener of [...this.listeners]) listener(event)
+  }
+
+  async start(cwd) {
+    this.cwd = cwd
+    this.started = true
+    this.emit({ type: 'session', model: this.model, thinkingLevel: null, tools: ['read'], cwd })
+    this.emit({ type: 'status', running: false })
+  }
+
+  async stop() {
+    this.stopped = true
+  }
+
+  state() {
+    return {
+      running: this.running,
+      model: this.model,
+      thinkingLevel: this.thinkingLevel,
+      tools: this.started ? ['read'] : [],
+      cwd: this.cwd ?? '',
+      ready: this.started && !this.stopped,
+      error: null,
+      modelFallback: null
+    }
+  }
+
+  async prompt(text, behavior = 'followUp', images = []) {
+    this.prompts.push({ text, behavior, images })
+    this.running = true
+    this.emit({ type: 'status', running: true })
+    if (this.holdPrompt) {
+      await new Promise((resolve) => {
+        this.releasePrompt = resolve
+      })
+    }
+    this.running = false
+    this.emit({ type: 'status', running: false })
+    this.emit({ type: 'settled', aborted: false })
+  }
+
+  release() {
+    if (this.releasePrompt) {
+      const resolve = this.releasePrompt
+      this.releasePrompt = null
+      resolve()
+    }
+  }
+
+  async abort() {
+    this.aborts += 1
+  }
+
+  async setModel(provider, modelId) {
+    this.modelsSet.push(`${provider}/${modelId}`)
+    this.model = `${provider}/${modelId}`
+  }
+
+  async setThinkingLevel(level) {
+    this.thinkingLevel = level
+  }
+
+  async refreshProviders() {
+    this.refreshCount += 1
+  }
+
+  async selectPreferredModel(preferred) {
+    this.preferredCalls.push(preferred ?? null)
+  }
+}
+
+function makeFactory() {
+  const hosts = new Map()
+  const created = []
+  return {
+    hosts,
+    created,
+    createHost(sessionId, projectId) {
+      const host = new FakeHost(sessionId, projectId)
+      hosts.set(sessionId, host)
+      created.push(host)
+      return host
+    }
+  }
+}
+
+function makeService(workspaceModule, configDir, factory, events) {
+  return new workspaceModule.WorkspaceService({
+    configDir: () => configDir,
+    createHost: factory.createHost,
+    emitAgentEvent: (envelope) => events.agent.push(envelope),
+    emitWorkspaceEvent: (event) => events.workspace.push(event)
+  })
+}
+
+async function main() {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tuo-verify-projects-'))
+  const outDir = path.join(tempRoot, 'compiled')
+  fs.mkdirSync(outDir, { recursive: true })
+
+  try {
+    buildModules(outDir)
+    const storeModule = await import(
+      pathToFileURL(path.join(outDir, 'main/project-store.js')).href
+    )
+    const filesModule = await import(
+      pathToFileURL(path.join(outDir, 'main/project-files.js')).href
+    )
+    const workspaceModule = await import(
+      pathToFileURL(path.join(outDir, 'main/workspace.js')).href
+    )
+    const { ProjectStore, sanitizeWorkspace } = storeModule
+    const { WorkspaceService } = workspaceModule
+
+    /* ------------------------------------------------------------ */
+    section('ProjectStore persistence')
+
+    const storeDir = path.join(tempRoot, 'store')
+    const store = new ProjectStore(() => storeDir)
+    check(store.configPath === path.join(storeDir, 'projects.json'), 'config path is projects.json in userData')
+
+    const empty = await store.load()
+    check(
+      empty.projects.length === 0 && empty.sessions.length === 0 && empty.activeProjectId === null,
+      'missing file loads an empty workspace'
+    )
+
+    const now = 1_700_000_000_000
+    const state = {
+      projects: [
+        {
+          id: 'p1',
+          name: 'Alpha',
+          path: path.join(tempRoot, 'alpha'),
+          createdAt: now,
+          updatedAt: now,
+          lastSessionId: 's1'
+        }
+      ],
+      sessions: [
+        { id: 's1', projectId: 'p1', title: 'First chat', createdAt: now, updatedAt: now }
+      ],
+      activeProjectId: 'p1',
+      activeSessionId: 's1'
+    }
+    await store.save(state)
+    const mode = fs.statSync(store.configPath).mode & 0o777
+    check(mode === 0o600, `projects.json is written with mode 0600 (got ${mode.toString(8)})`)
+    const reloaded = await store.load()
+    check(
+      reloaded.projects.length === 1 &&
+        reloaded.projects[0].name === 'Alpha' &&
+        reloaded.projects[0].lastSessionId === 's1' &&
+        reloaded.sessions.length === 1 &&
+        reloaded.sessions[0].title === 'First chat' &&
+        reloaded.activeProjectId === 'p1' &&
+        reloaded.activeSessionId === 's1',
+      'saved workspace round-trips'
+    )
+
+    fs.writeFileSync(store.configPath, '{ this is not json')
+    const corrupt = await store.load()
+    check(corrupt.projects.length === 0 && corrupt.activeProjectId === null, 'corrupt file falls back to empty')
+
+    const repaired = sanitizeWorkspace({
+      projects: [
+        { id: 'p1', name: '', path: path.join(tempRoot, 'alpha'), createdAt: 1, updatedAt: 2, lastSessionId: 'missing' },
+        { id: 'p1', name: 'dup', path: path.join(tempRoot, 'dup'), createdAt: 1, updatedAt: 1 },
+        { id: 'p2', name: 'Beta', path: path.join(tempRoot, 'beta'), createdAt: 1, updatedAt: 1 }
+      ],
+      sessions: [
+        { id: 's1', projectId: 'p1', title: 'kept', createdAt: 1, updatedAt: 1 },
+        { id: 's2', projectId: 'unknown', title: 'orphan', createdAt: 1, updatedAt: 1 }
+      ],
+      activeProjectId: 'nope',
+      activeSessionId: 's2'
+    })
+    check(
+      repaired.projects.length === 2 &&
+        repaired.projects[0].name === 'alpha' &&
+        repaired.sessions.length === 1 &&
+        repaired.sessions[0].id === 's1' &&
+        repaired.activeProjectId === 'p1' &&
+        repaired.activeSessionId === 's1' &&
+        repaired.projects[0].lastSessionId === 's1',
+      'sanitize drops duplicates/orphans and repairs active ids'
+    )
+
+    /* ------------------------------------------------------------ */
+    section('WorkspaceService: projects, sessions and host routing')
+
+    const projectA = path.join(tempRoot, 'project-a')
+    const projectB = path.join(tempRoot, 'project-b')
+    const projectC = path.join(tempRoot, 'project-c')
+    fs.mkdirSync(projectA, { recursive: true })
+    fs.mkdirSync(projectB, { recursive: true })
+    fs.mkdirSync(projectC, { recursive: true })
+
+    const configDir = path.join(tempRoot, 'config')
+    const events1 = { agent: [], workspace: [] }
+    const factory1 = makeFactory()
+    const service1 = makeService(workspaceModule, configDir, factory1, events1)
+
+    await service1.init()
+    const initial = await service1.getSnapshot()
+    check(
+      initial.projects.length === 0 && initial.sessions.length === 0 && initial.activeSessionId === null,
+      'fresh workspace starts empty'
+    )
+
+    const addedA = await service1.addProject(projectA)
+    check(
+      addedA.projects.length === 1 &&
+        addedA.projects[0].name === 'project-a' &&
+        addedA.projects[0].path === projectA &&
+        addedA.projects[0].missing === false,
+      'addProject creates a project named after the folder'
+    )
+    check(
+      addedA.sessions.length === 1 &&
+        addedA.activeSessionId === addedA.sessions[0].id &&
+        addedA.activeProjectId === addedA.projects[0].id,
+      'addProject creates and selects an initial conversation'
+    )
+    const sessionA1 = addedA.sessions[0].id
+    const hostA1 = factory1.hosts.get(sessionA1)
+    check(
+      Boolean(hostA1) && hostA1.started && hostA1.cwd === projectA,
+      'the initial conversation gets its own host started in the project folder'
+    )
+    check(
+      events1.agent.some((e) => e.sessionId === sessionA1 && e.event.type === 'session'),
+      'agent events are wrapped with the session id envelope'
+    )
+    check(
+      (fs.statSync(path.join(configDir, 'projects.json')).mode & 0o777) === 0o600,
+      'workspace state is persisted in projects.json with mode 0600'
+    )
+    check(
+      await rejects(service1.addProject(path.join(tempRoot, 'does-not-exist')), 'does not exist'),
+      'adding a missing folder fails with a readable error'
+    )
+
+    const withNewSession = await service1.createSession(addedA.projects[0].id)
+    check(
+      withNewSession.sessions.length === 2 &&
+        withNewSession.activeSessionId !== sessionA1 &&
+        withNewSession.sessions.filter((s) => s.projectId === addedA.projects[0].id).length === 2,
+      'createSession adds a second conversation to the project'
+    )
+    const sessionA2 = withNewSession.activeSessionId
+    const hostA2 = factory1.hosts.get(sessionA2)
+    check(
+      hostA2 && hostA2 !== hostA1 && hostA2.cwd === projectA && hostA2.started,
+      'every conversation owns a separate host with the project folder as cwd'
+    )
+
+    // Prompt routing and auto title.
+    hostA2.holdPrompt = true
+    const promptA2 = service1.prompt(sessionA2, { text: 'Hello world\nsecond line' })
+    await waitFor(() => hostA2.prompts.length === 1)
+    check(hostA2.prompts[0].text === 'Hello world\nsecond line', 'prompt is routed to the selected session host')
+    check(hostA1.prompts.length === 0, 'the other session host receives no prompt')
+    const afterTitle = await service1.getSnapshot()
+    check(
+      afterTitle.sessions.find((s) => s.id === sessionA2)?.title === 'Hello world',
+      'the first prompt derives a conversation title'
+    )
+    check(
+      events1.agent.some((e) => e.sessionId === sessionA2 && e.event.type === 'status' && e.event.running),
+      'streaming status events carry the session id'
+    )
+
+    const stateWhileRunning = await service1.getState(sessionA2)
+    check(stateWhileRunning.running === true, 'running state is visible in the snapshot while streaming')
+    check((await service1.getState(sessionA1)).running === false, 'the idle session keeps its own state')
+
+    await service1.abort(sessionA1)
+    check(hostA1.aborts === 1 && hostA2.aborts === 0, 'abort targets only the requested session')
+
+    await service1.setModel(sessionA2, 'tuo-kimi', 'kimi-k2.6')
+    check(
+      hostA2.modelsSet.includes('tuo-kimi/kimi-k2.6') && hostA1.modelsSet.length === 0,
+      'model switching is isolated per session'
+    )
+    await service1.setThinkingLevel(sessionA1, 'high')
+    check(
+      hostA1.thinkingLevel === 'high' && hostA2.thinkingLevel === null,
+      'thinking level is isolated per session'
+    )
+
+    // Switching project while A2 is still streaming must not interrupt it.
+    hostA1.holdPrompt = true
+    const promptA1 = service1.prompt(sessionA1, { text: 'background work' })
+    await waitFor(() => hostA1.prompts.length === 1 && hostA1.running)
+    const addedB = await service1.addProject(projectB)
+    const projectBId = addedB.projects.find((p) => p.path === projectB).id
+    const sessionB1 = addedB.activeSessionId
+    const hostB1 = factory1.hosts.get(sessionB1)
+    check(
+      addedB.activeProjectId === projectBId && hostB1?.cwd === projectB && hostB1.started,
+      'adding a second project switches to it and starts its host in that folder'
+    )
+    check(hostA1.stopped === false && hostA1.state().running === true, 'the first project keeps running in the background')
+    const snapshotWhileA1Runs = await service1.getSnapshot()
+    check(
+      snapshotWhileA1Runs.sessions.find((s) => s.id === sessionA1)?.state.running === true &&
+        snapshotWhileA1Runs.sessions.find((s) => s.id === sessionB1)?.state.running === false,
+      'snapshot exposes per-session running state across projects'
+    )
+    hostA1.emit({ type: 'message_end', id: 'm1', role: 'assistant', text: 'done' })
+    check(
+      events1.agent.at(-1)?.sessionId === sessionA1 &&
+        events1.agent.at(-1)?.projectId === addedA.projects[0].id,
+      'background events keep the right session and project ids'
+    )
+    hostA1.release()
+    await promptA1
+    hostA2.release()
+    await promptA2
+
+    // Reload: restore projects, conversation list, active selection and titles.
+    const events2 = { agent: [], workspace: [] }
+    const factory2 = makeFactory()
+    const service2 = makeService(workspaceModule, configDir, factory2, events2)
+    await service2.init()
+    const restored = await service2.getSnapshot()
+    check(
+      restored.projects.length === 2 &&
+        restored.sessions.length === 3 &&
+        restored.activeProjectId === projectBId &&
+        restored.activeSessionId === sessionB1,
+      'a new service restores projects, conversations and the active selection'
+    )
+    check(
+      restored.sessions.find((s) => s.id === sessionA2)?.title === 'Hello world',
+      'conversation titles persist across restarts'
+    )
+    check(
+      factory2.created.length === 1 && factory2.created[0].cwd === projectB && factory2.created[0].sessionId === sessionB1,
+      'only the restored active session starts a host eagerly'
+    )
+    const projectAId = restored.projects.find((p) => p.path === projectA).id
+    const selectedA = await service2.selectProject(projectAId)
+    check(
+      selectedA.activeProjectId === projectAId && selectedA.activeSessionId === sessionA2,
+      'selecting a project returns to its last selected conversation'
+    )
+    const hostARestored = factory2.hosts.get(sessionA2)
+    check(hostARestored?.started && hostARestored.cwd === projectA, 'the lazily restored conversation starts in its folder')
+
+    // Rename project/conversation.
+    const renamed = await service2.renameProject(projectAId, 'Alpha Renamed')
+    check(renamed.projects.find((p) => p.id === projectAId)?.name === 'Alpha Renamed', 'renameProject updates the name')
+    const renamedSession = await service2.renameSession(sessionA1, 'Renamed chat')
+    check(
+      renamedSession.sessions.find((s) => s.id === sessionA1)?.title === 'Renamed chat',
+      'renameSession updates the title'
+    )
+    check(await rejects(service2.renameProject(projectAId, '   '), 'cannot be empty'), 'empty project names are rejected')
+    check(await rejects(service2.renameSession(sessionA1, ''), 'cannot be empty'), 'empty conversation names are rejected')
+
+    // Delete conversation: host stops, folder untouched.
+    await service2.selectSession(sessionA1)
+    const hostBeforeDelete = factory2.hosts.get(sessionA1)
+    const afterDeleteA1 = await service2.deleteSession(sessionA1)
+    check(
+      hostBeforeDelete?.stopped === true &&
+        !afterDeleteA1.sessions.some((s) => s.id === sessionA1) &&
+        afterDeleteA1.activeSessionId === sessionA2,
+      'deleting the active conversation stops its host and selects another one'
+    )
+    check(fs.existsSync(projectA), 'deleting a conversation never touches the project folder')
+
+    // Deleting the last conversation auto-creates a fresh one.
+    await service2.selectProject(projectBId)
+    const projectBSession = (await service2.getSnapshot()).activeSessionId
+    const afterDeleteLast = await service2.deleteSession(projectBSession)
+    const remainingB = afterDeleteLast.sessions.filter((s) => s.projectId === projectBId)
+    check(
+      remainingB.length === 1 && remainingB[0].id !== projectBSession && afterDeleteLast.activeSessionId === remainingB[0].id,
+      'deleting the last conversation of a project creates a fresh one'
+    )
+    check(fs.existsSync(projectB), 'the project folder still exists after deleting its last conversation')
+
+    // Duplicate add selects existing project.
+    const dup = await service2.addProject(projectA)
+    check(dup.projects.length === 2 && dup.activeProjectId === projectAId, 'adding an existing folder selects its project')
+
+    // Remove project: never deletes files.
+    const afterRemoveA = await service2.removeProject(projectAId)
+    check(
+      afterRemoveA.projects.length === 1 &&
+        afterRemoveA.projects[0].id === projectBId &&
+        !afterRemoveA.sessions.some((s) => s.projectId === projectAId),
+      'removeProject drops the project and its conversations'
+    )
+    check(fs.existsSync(projectA), 'removeProject never deletes the folder on disk')
+    check(afterRemoveA.activeProjectId === projectBId, 'removing the active project switches to a remaining project')
+
+    // Missing folder: graceful degradation.
+    const addedC = await service2.addProject(projectC)
+    const projectCId = addedC.projects.find((p) => p.path === projectC).id
+    const sessionC = addedC.activeSessionId
+    fs.rmSync(projectC, { recursive: true, force: true })
+    const missingSnapshot = await service2.getSnapshot()
+    check(
+      missingSnapshot.projects.find((p) => p.id === projectCId)?.missing === true,
+      'a deleted project folder is reported as missing instead of crashing'
+    )
+    const eventsBeforeC = events2.agent.length
+    await service2.prompt(sessionC, { text: 'hello' })
+    check(
+      events2.agent.slice(eventsBeforeC).some(
+        (e) => e.sessionId === sessionC && e.event.type === 'error' && /not available/.test(e.event.message)
+      ),
+      'prompting a missing project reports a readable error on that session'
+    )
+    const missingFiles = await service2.listProjectFiles({ projectId: projectCId, path: '' })
+    check(missingFiles.error === 'not_found' && missingFiles.entries.length === 0, 'listing a missing project returns not_found')
+    fs.mkdirSync(projectC, { recursive: true })
+    const reselectC = await service2.selectSession(sessionC)
+    check(
+      reselectC.projects.find((p) => p.id === projectCId)?.missing === false &&
+        factory2.hosts.get(sessionC)?.started === true &&
+        factory2.hosts.get(sessionC)?.cwd === projectC,
+      'restoring the folder lets the session start again'
+    )
+
+    // User-added model store is shared across hosts.
+    const addedModel = await service2.addCustomModel({
+      preset: 'minimax',
+      apiKey: 'test-key',
+      model: { id: 'MiniMax-M2.1' }
+    })
+    const modelHost = factory2.hosts.get(sessionC)
+    check(
+      addedModel.length === 1 &&
+        addedModel[0].hasApiKey === true &&
+        addedModel[0].models[0].id === 'MiniMax-M2.1' &&
+        modelHost.refreshCount >= 1 &&
+        modelHost.preferredCalls.some((call) => call?.modelId === 'MiniMax-M2.1'),
+      'adding a model syncs the store and selects it on the active host'
+    )
+    const models = await service2.listModels()
+    check(models.length === 1 && models[0].provider === 'tuo-minimax', 'listModels exposes only user-added models')
+    const removedModel = await service2.removeCustomModel('tuo-minimax', 'MiniMax-M2.1')
+    check(removedModel.length === 0 && modelHost.refreshCount >= 2, 'removing a model syncs the store and hosts')
+
+    /* ------------------------------------------------------------ */
+    section('Project file listing and path validation')
+
+    const projectFiles = path.join(tempRoot, 'files-project')
+    const outsideDir = path.join(tempRoot, 'outside')
+    fs.mkdirSync(path.join(projectFiles, 'src', 'nested'), { recursive: true })
+    fs.mkdirSync(path.join(projectFiles, 'docs'), { recursive: true })
+    fs.mkdirSync(path.join(projectFiles, '.git'), { recursive: true })
+    fs.mkdirSync(path.join(projectFiles, 'node_modules', 'pkg'), { recursive: true })
+    fs.mkdirSync(outsideDir, { recursive: true })
+    fs.writeFileSync(path.join(projectFiles, 'README.md'), 'hello world')
+    fs.writeFileSync(path.join(projectFiles, 'src', 'app.ts'), 'export const x = 1\n')
+    fs.writeFileSync(path.join(projectFiles, 'src', 'nested', 'x.txt'), 'x')
+    fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'secret')
+    fs.writeFileSync(path.join(projectFiles, '.git', 'config'), 'hidden')
+    fs.writeFileSync(path.join(projectFiles, 'node_modules', 'pkg', 'index.js'), 'hidden')
+    fs.symlinkSync('src', path.join(projectFiles, 'inside-link'))
+    fs.symlinkSync(outsideDir, path.join(projectFiles, 'escape-link'))
+    fs.symlinkSync(path.join(outsideDir, 'missing'), path.join(projectFiles, 'broken-link'))
+    fs.symlinkSync(outsideDir, path.join(projectFiles, 'src', 'escape-dir'))
+
+    await service2.addProject(projectFiles)
+    const filesProject = (await service2.getSnapshot()).projects.find((p) => p.path === projectFiles)
+    const listingRoot = await service2.listProjectFiles({ projectId: filesProject.id, path: '' })
+    const names = listingRoot.entries.map((entry) => entry.name)
+    check(listingRoot.error === undefined, 'root directory lists without error')
+    check(names.includes('src') && names.includes('docs') && names.includes('README.md'), 'root listing contains real entries')
+    check(!names.includes('.git') && !names.includes('node_modules'), 'noise directories (.git, node_modules) are hidden')
+    const dirs = listingRoot.entries.filter((entry) => entry.kind === 'directory').map((e) => e.name)
+    const files = listingRoot.entries.filter((entry) => entry.kind === 'file').map((e) => e.name)
+    check(
+      listingRoot.entries.findIndex((entry) => entry.kind === 'directory') === 0 &&
+        listingRoot.entries.slice(0, dirs.length).every((entry) => entry.kind === 'directory') &&
+        listingRoot.entries.slice(dirs.length).every((entry) => entry.kind === 'file'),
+      'directories are sorted before files'
+    )
+    check(
+      dirs.indexOf('src') > dirs.indexOf('docs') && dirs.indexOf('inside-link') < dirs.indexOf('src'),
+      'entries are sorted by name within each group'
+    )
+    const readme = listingRoot.entries.find((entry) => entry.name === 'README.md')
+    check(readme?.kind === 'file' && readme.size === 11 && readme.extension === 'md', 'files expose size and extension')
+    const srcNode = listingRoot.entries.find((entry) => entry.name === 'src')
+    check(srcNode?.kind === 'directory' && srcNode.path === 'src', 'nested entries use relative paths')
+    const escapeNode = listingRoot.entries.find((entry) => entry.name === 'escape-link')
+    check(
+      escapeNode?.symlink === true && escapeNode.kind === 'file' && escapeNode.size === undefined,
+      'symlinks pointing outside the root are not followed while listing'
+    )
+    check(
+      listingRoot.entries.every((entry) => entry.name !== 'secret.txt'),
+      'outside files never leak into the root listing'
+    )
+    check(
+      files.includes('broken-link') && files.includes('escape-link'),
+      'escaped and broken symlinks are shown as plain non-expandable entries'
+    )
+
+    const listingSrc = await service2.listProjectFiles({ projectId: filesProject.id, path: 'src' })
+    check(
+      listingSrc.path === 'src' &&
+        listingSrc.entries[0].name === 'nested' &&
+        listingSrc.entries[0].kind === 'directory' &&
+        listingSrc.entries.slice(1).every((entry) => entry.kind === 'file') &&
+        listingSrc.entries.some((entry) => entry.name === 'app.ts') &&
+        listingSrc.entries.some((entry) => entry.name === 'escape-dir' && entry.symlink === true),
+      'lazy subdirectory listing works and keeps directories first'
+    )
+    const listingNested = await service2.listProjectFiles({ projectId: filesProject.id, path: 'src/nested' })
+    check(
+      listingNested.entries.length === 1 && listingNested.entries[0].path === 'src/nested/x.txt',
+      'nested relative paths are built correctly'
+    )
+    const listingInsideLink = await service2.listProjectFiles({ projectId: filesProject.id, path: 'inside-link' })
+    check(
+      listingInsideLink.error === undefined &&
+        listingInsideLink.entries.some((entry) => entry.name === 'app.ts'),
+      'a symlink that stays inside the project can be expanded'
+    )
+
+    for (const badPath of ['..', '../outside', 'src/../../outside', '/etc', outsideDir, 'C:\\Windows', 'src/escape-dir']) {
+      const result = await service2.listProjectFiles({ projectId: filesProject.id, path: badPath })
+      check(
+        result.error === 'outside' && result.entries.length === 0,
+        `path "${badPath}" is rejected as outside the project`
+      )
+    }
+    const traversalWithBackslash = await service2.listProjectFiles({
+      projectId: filesProject.id,
+      path: 'src\\..\\..\\outside'
+    })
+    check(traversalWithBackslash.error === 'outside', 'backslash traversal is rejected as outside')
+
+    const listingEscape = await service2.listProjectFiles({ projectId: filesProject.id, path: 'escape-link' })
+    check(listingEscape.error === 'outside', 'expanding an escaping symlink is rejected')
+    const listingMissing = await service2.listProjectFiles({ projectId: filesProject.id, path: 'nope' })
+    check(listingMissing.error === 'not_found', 'missing subfolder returns not_found')
+    const listingFile = await service2.listProjectFiles({ projectId: filesProject.id, path: 'README.md' })
+    check(listingFile.error === 'not_directory', 'listing a file returns not_directory')
+    const listingUnknown = await service2.listProjectFiles({ projectId: 'missing-project', path: '' })
+    check(listingUnknown.error === 'not_found', 'unknown project returns not_found')
+
+    const secretDir = path.join(projectFiles, 'secret-dir')
+    fs.mkdirSync(secretDir)
+    fs.writeFileSync(path.join(secretDir, 'inside.txt'), 'nope')
+    fs.chmodSync(secretDir, 0o000)
+    try {
+      if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+        const denied = await service2.listProjectFiles({ projectId: filesProject.id, path: 'secret-dir' })
+        check(denied.error === 'denied', 'unreadable folder returns denied')
+      } else {
+        console.log('  skip denied test (running as root)')
+      }
+    } finally {
+      fs.chmodSync(secretDir, 0o755)
+    }
+
+    // Direct module check: resolveInsideRoot rejects absolute paths even before listing.
+    let directRejected = false
+    try {
+      await filesModule.resolveInsideRoot(projectFiles, path.join(outsideDir, 'secret.txt'))
+    } catch (error) {
+      directRejected = filesModule.fileErrorCode(error) === 'outside'
+    }
+    check(directRejected, 'resolveInsideRoot rejects absolute paths')
+
+    await service2.dispose()
+
+    console.log(`\nResult: ${passed} passed, ${failed} failed`)
+    if (failed > 0) {
+      console.error('Failed checks:\n' + failures.map((line) => `  - ${line}`).join('\n'))
+      process.exitCode = 1
+    }
+  } finally {
+    // Restore permissions before cleanup in case a test failed mid-way.
+    try {
+      const secretDir = path.join(tempRoot, 'files-project', 'secret-dir')
+      if (fs.existsSync(secretDir)) fs.chmodSync(secretDir, 0o755)
+    } catch {
+      // ignore
+    }
+    fs.rmSync(tempRoot, { recursive: true, force: true })
+  }
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

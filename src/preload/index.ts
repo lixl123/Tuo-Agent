@@ -2,42 +2,73 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC,
   type AddCustomModelRequest,
+  type AgentEventEnvelope,
   type AgentState,
-  type AgentUiEvent,
   type AppInfo,
+  type AppSnapshot,
   type CustomProvider,
+  type FileListRequest,
+  type FileListResult,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type ModelOption,
   type PromptRequest,
   type ProviderModelInfo,
-  type UpdateInfo
+  type UpdateInfo,
+  type WorkspaceEvent
 } from '../shared/protocol.js'
 
 const bridge = {
-  prompt(request: PromptRequest): Promise<void> {
-    return ipcRenderer.invoke(IPC.prompt, request)
+  getSnapshot(): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.snapshot)
   },
-  abort(): Promise<void> {
-    return ipcRenderer.invoke(IPC.abort)
+  pickProjectFolder(): Promise<AppSnapshot | null> {
+    return ipcRenderer.invoke(IPC.pickProjectFolder)
   },
-  getState(): Promise<AgentState> {
-    return ipcRenderer.invoke(IPC.state)
+  addProject(folderPath: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.addProject, folderPath)
   },
-  newSession(): Promise<void> {
-    return ipcRenderer.invoke(IPC.newSession)
+  removeProject(projectId: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.removeProject, projectId)
   },
-  pickWorkspace(): Promise<AgentState> {
-    return ipcRenderer.invoke(IPC.pickWorkspace)
+  renameProject(projectId: string, name: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.renameProject, projectId, name)
+  },
+  selectProject(projectId: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.selectProject, projectId)
+  },
+  createSession(projectId: string, title?: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.createSession, projectId, title)
+  },
+  renameSession(sessionId: string, title: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.renameSession, sessionId, title)
+  },
+  deleteSession(sessionId: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.deleteSession, sessionId)
+  },
+  selectSession(sessionId: string): Promise<AppSnapshot> {
+    return ipcRenderer.invoke(IPC.selectSession, sessionId)
+  },
+  listProjectFiles(request: FileListRequest): Promise<FileListResult> {
+    return ipcRenderer.invoke(IPC.listProjectFiles, request)
+  },
+  prompt(sessionId: string, request: PromptRequest): Promise<void> {
+    return ipcRenderer.invoke(IPC.prompt, sessionId, request)
+  },
+  abort(sessionId: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.abort, sessionId)
+  },
+  getState(sessionId?: string): Promise<AgentState> {
+    return ipcRenderer.invoke(IPC.state, sessionId)
+  },
+  setModel(sessionId: string, provider: string, modelId: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.setModel, sessionId, provider, modelId)
+  },
+  setThinkingLevel(sessionId: string, level: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.setThinkingLevel, sessionId, level)
   },
   listModels(): Promise<ModelOption[]> {
     return ipcRenderer.invoke(IPC.listModels)
-  },
-  setModel(provider: string, modelId: string): Promise<void> {
-    return ipcRenderer.invoke(IPC.setModel, provider, modelId)
-  },
-  setThinkingLevel(level: string): Promise<void> {
-    return ipcRenderer.invoke(IPC.setThinkingLevel, level)
   },
   listCustomProviders(): Promise<CustomProvider[]> {
     return ipcRenderer.invoke(IPC.listCustomProviders)
@@ -66,10 +97,16 @@ const bridge = {
   checkUpdate(): Promise<UpdateInfo> {
     return ipcRenderer.invoke(IPC.checkUpdate)
   },
-  onEvent(listener: (event: AgentUiEvent) => void): () => void {
-    const handler = (_e: Electron.IpcRendererEvent, event: AgentUiEvent): void => listener(event)
+  onEvent(listener: (event: AgentEventEnvelope) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, event: AgentEventEnvelope): void =>
+      listener(event)
     ipcRenderer.on(IPC.event, handler)
     return () => ipcRenderer.removeListener(IPC.event, handler)
+  },
+  onWorkspaceEvent(listener: (event: WorkspaceEvent) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, event: WorkspaceEvent): void => listener(event)
+    ipcRenderer.on(IPC.workspaceEvent, handler)
+    return () => ipcRenderer.removeListener(IPC.workspaceEvent, handler)
   }
 }
 

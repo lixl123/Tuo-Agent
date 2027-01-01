@@ -27,6 +27,8 @@ npm run typecheck        # tsc -p tsconfig.node.json && tsc -p tsconfig.web.json
 npm run package:win      # electron-builder → release/*.exe
 npm run smoke            # headless pi SDK smoke test
 npm run verify:features  # model list/switch/thinking + image attachment, real pi call
+node scripts/verify-projects.mjs  # headless project store / multi-session routing / file-path checks
+node scripts/verify-ui.mjs        # CDP UI smoke (run `npm run build` first; temp user-data dir)
 npm run icons            # regenerate build/icon.{png,ico,icns} + renderer logo assets
 npm run icons:patch-dev  # re-apply name/icon to the local Electron.app (macOS)
 ```
@@ -58,15 +60,37 @@ local `node_modules/electron/dist/Electron.app` is patched before dev start:
 src/
   shared/protocol.ts     The only contract between main and renderer (types + IPC channel names)
   main/index.ts          Electron lifecycle, window, IPC handlers, native dialogs, clipboard
-  main/agent-host.ts     Owns the pi AgentSession; translates pi events → AgentUiEvent
+  main/workspace.ts      Projects, conversations, per-session AgentHosts and the model store
+  main/project-store.ts  projects.json persistence (userData, mode 0600, sanitized on load)
+  main/project-files.ts  Path-validated directory listing for the right-hand file pane
+  main/agent-host.ts     Owns ONE pi AgentSession; translates pi events → AgentUiEvent
   preload/index.ts       contextBridge: exposes window.agent (sandbox: true, contextIsolation: true)
-  renderer/src/App.tsx   Shell: sidebar + top strip + chat column + composer
-  renderer/src/state.ts  Event → UI reducer
-  renderer/src/components/  Composer, SettingsDialog, ImageAttachments, ProcessRow, ReasoningRow, …
+  renderer/src/App.tsx   Shell: sidebar + top strip + overview/chat + composer + file pane
+  renderer/src/state.ts  Event → UI reducer (chat) + per-session workspace reducer
+  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, …
   renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
 ```
+
+### Projects, conversations and the file pane
+
+- A **project** is a local folder (`id`, name, absolute path, timestamps). Projects and
+  conversation metadata live in `app.getPath('userData')/projects.json` (mode 0600); session
+  transcripts stay in memory (`SessionManager.inMemory()`). Removing a project or conversation
+  never touches files on disk. A project whose folder disappeared is marked `missing` in snapshots
+  and the UI degrades gracefully instead of crashing.
+- Every **conversation** owns its own `AgentHost` started with the project folder as `cwd`, so
+  switching project or conversation never interrupts a streaming run. The restored active
+  conversation starts eagerly on boot; others start lazily on first selection/prompt.
+- Agent events cross the boundary as an `AgentEventEnvelope` (`{ sessionId, projectId, event }`);
+  project/conversation list changes and full state snapshots travel over `IPC.workspaceEvent`
+  (`WorkspaceEvent`). `window.agent.getSnapshot()` returns every project and the state of every
+  conversation, which is what restores the UI after a reload.
+- The right-hand file pane (`FilePane`) lists the active project folder over `files:list`.
+  Main resolves every relative path with `path.resolve` + `path.relative` *and* `fs.realpath`,
+  rejecting absolute paths, `..` traversal and symlinks that escape the project root. Noise
+  entries (`.git`, `node_modules`, caches, `.DS_Store`, …) are hidden; subfolders load lazily.
 
 ### Settings dialog
 
@@ -100,7 +124,9 @@ renderer only learns `hasApiKey`.
 1. `AgentHost` subscribes to `session.subscribe(...)` and normalizes pi events into `AgentUiEvent`
    (`message_start/update/end`, `tool_execution_start/update/end`, `queue_update`, `agent_settled`,
    `status`, `error`, `session`).
-2. Main forwards every event over `IPC.event`; the renderer's reducer folds them into UI state.
+2. Main wraps each event in `AgentEventEnvelope` and sends it over `IPC.event`; the renderer's
+   workspace reducer folds it into that session's `ChatState`. Full snapshots go over
+   `IPC.workspaceEvent` and restore all sessions after a reload.
 3. The renderer never inspects raw pi events — extend `AgentUiEvent` in `src/shared/protocol.ts`
    instead of leaking pi types across the boundary.
 
@@ -138,13 +164,20 @@ renderer only learns `hasApiKey`.
 | `HR_LANG=en\|zh` | Force the UI locale |
 | `HR_SEARCH="settings=1&demoImage=1"` | Open the settings dialog / attach a generated demo image |
 | `REMOTE_DEBUGGING_PORT=9222` | Expose the renderer over CDP (inspect / screenshot the UI) |
+| `HR_USER_DATA=/tmp/...` | Override `app.getPath('userData')` so test runs never touch real app data |
+
+`HR_SMOKE_PROMPT` sends its prompt to the active conversation; if no project exists yet, it adds
+the process working directory as a project first.
 
 ## Current state / next steps
 
 Done: pi session embedding, streaming chat, tool-call cards, DSH-styled shell, zh/en i18n,
 image attachments (pick / paste / drag-drop), two-pane settings dialog (general / appearance /
-agent), theme + language settings, user-added models (MiniMax, Kimi presets).
+agent), theme + language settings, user-added models (MiniMax, Kimi presets), multi-project
+workspace (project overview, per-project conversations with per-session hosts, background runs,
+persisted project/session state), right-hand lazily loaded file pane with path validation.
 
-Not done yet: session list & switching (`SessionManager` + `AgentSessionRuntime.switchSession/fork`),
-deliverables/diff panel, MCP management UI, more provider presets, packaging size reduction (pi is
-a heavy dependency — consider switching to `pi --mode rpc` as a sidecar for distribution).
+Not done yet: transcript persistence across app restarts (`SessionManager.inMemory()` is still used),
+forking conversations, deliverables/diff panel, MCP management UI, more provider presets,
+packaging size reduction (pi is a heavy dependency — consider switching to `pi --mode rpc` as a
+sidecar for distribution).

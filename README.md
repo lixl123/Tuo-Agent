@@ -21,13 +21,18 @@ Electron 主进程里**进程内**嵌入 pi 的 `AgentSession`，通过 IPC 把�
 ```
 src/
   shared/protocol.ts     主进程与渲染进程共享的事件/接口类型
-  main/index.ts          Electron 主进程：窗口、IPC、工作目录
-  main/agent-host.ts     pi 会话封装：事件归一化、prompt/abort 队列语义
+  main/index.ts          Electron 主进程：窗口、IPC、原生对话框
+  main/workspace.ts      项目、会话、每会话一个 AgentHost、模型配置
+  main/project-store.ts  projects.json 持久化（userData，0600）
+  main/project-files.ts  文件栏目录读取与路径越界校验
+  main/agent-host.ts     单个 pi 会话封装：事件归一化、prompt/abort 队列语义
   preload/index.ts       contextBridge 暴露的 window.agent 桥
-  renderer/src/App.tsx   应用外壳：侧边栏 + 顶栏 + 对话区 + 输入区
-  renderer/src/state.ts  事件 → UI 状态 reducer
+  renderer/src/App.tsx   应用外壳：侧边栏 + 顶栏 + 概览/对话 + 输入区 + 右侧文件栏
+  renderer/src/state.ts  事件 → UI 状态 reducer（会话级 + 工作区级）
   renderer/src/components/
-    Sidebar.tsx          左侧导航（工作区、会话、插件入口）
+    Sidebar.tsx          左侧导航（项目分组、会话列表、插件入口）
+    ProjectHome.tsx      首页项目概览与空状态入口
+    FilePane.tsx         右侧当前项目文件树（懒加载、刷新、可折叠/拖动）
     Composer.tsx         DSH 风格输入卡片（附件行 + 输入行 + 发送按钮）
     Hero.tsx             空状态首屏与建议 chips
     ProcessRow.tsx       工具调用步骤行（状态点、参数摘要、输出展开）
@@ -42,7 +47,22 @@ src/
     i18n/index.tsx       I18nProvider / useI18n / useNamespace
 scripts/smoke-test.mjs   不开 UI 的冒烟测试
 scripts/verify-features.mjs  验证模型切换与图片附件（真实调用 pi）
+scripts/verify-projects.mjs  项目存储 / 多会话路由 / 文件路径校验的无头验证
+scripts/verify-ui.mjs    基于 CDP 的真实界面冒烟（先 npm run build）
 ```
+
+## 项目、会话与文件栏
+
+- **项目**：一个项目即一个本地文件夹。通过主进程原生目录选择框添加，列表与选中状态持久化在
+  `app.getPath('userData')/projects.json`（0600）。移除项目或会话不会删除磁盘文件夹；文件夹缺失时
+  界面给出提示并继续可用。首页（Project overview）展示项目概览，侧边栏按项目分组列出会话。
+- **多项目 / 多会话**：每个会话拥有独立的 `AgentHost`，以所属项目文件夹为 cwd；切换项目或会话
+  不会中断后台流式输出，侧边栏会话状态点显示运行中。流式事件以 `{ sessionId, projectId, event }`
+  信封下发，渲染进程按会话折叠状态；刷新界面可通过状态快照恢复全部项目、会话与运行状态。
+- **右侧文件栏**：读取当前项目文件夹，目录优先、懒加载子目录、显示文件大小/扩展名，隐藏
+  `.git` / `node_modules` 等噪音目录；刷新按钮、折叠与拖动调宽均可用。所有读取走主进程 IPC，
+  主进程用 `path.resolve` / `path.relative` / `realpath` 校验路径在项目根目录内，拒绝绝对路径、
+  `..` 越界与指向项目外的符号链接。
 
 ## 设置与模型选择
 
@@ -90,6 +110,8 @@ npm run build        # 构建到 out/
 npm run preview      # 预览构建产物
 npm run typecheck    # 主进程 + 渲染进程类型检查
 npm run package:win  # 打包 Windows 安装包（electron-builder）
+node scripts/verify-projects.mjs  # 无头验证新逻辑（无需 API Key）
+node scripts/verify-ui.mjs        # 界面冒烟（隔离的临时 userData，不触碰真实项目）
 ```
 
 冒烟测试（直接跑 SDK，验证模型与鉴权是否可用）：
@@ -102,7 +124,7 @@ node scripts/smoke-test.mjs "用一句话介绍自己"
 
 - **模型与鉴权**：直接复用你本机 pi 的配置（`~/.pi/agent/models.json`、`auth.json`），
   无需在应用里重复配置密钥。
-- **工作目录**：Agent 在“Workspace”文件夹中运行，点顶栏 `Workspace…` 可切换目录。
+- **工作目录**：Agent 在“当前项目”的本地文件夹中运行；输入框里的项目 chip 可回到项目概览切换项目。
 - **流式渲染**：`message_update` 携带累计消息快照，直接替换渲染；
   `message_end` 是权威结果；`agent_settled` 表示本轮彻底结束（`agent_end` 之后可能还有重试/排队）。
 - **排队语义**：Agent 忙碌时再次发送，UI 可选 **follow-up**（本轮结束后处理）或
@@ -115,7 +137,8 @@ node scripts/smoke-test.mjs "用一句话介绍自己"
 
 - 语言包：`src/renderer/src/i18n/translations.ts`，`en` 为类型基准（键集合即 `TranslationKey`），
   `zh` 声明为 `Record<TranslationKey, string>`，漏翻会直接编译报错。
-- 特性级文案放在各自的命名空间文件（`i18n/settings.ts`、`i18n/images.ts`），经 `useNamespace()` 读取，
+- 特性级文案放在各自的命名空间文件（`i18n/settings.ts`、`i18n/images.ts`、`i18n/workspace.ts`、
+  `i18n/files.ts`），经 `useNamespace()` 读取，
   特性并行开发时不会互相改同一个语言包。
 - 运行时优先级：`?lang=en|zh` 深链参数 > `localStorage` 用户选择 > 系统语言（`navigator.languages`）。
 - 切换器在顶栏右侧（English / 中文），结果写入 `localStorage`，并同步
@@ -129,12 +152,16 @@ node scripts/smoke-test.mjs "用一句话介绍自己"
 | `HR_SMOKE_PROMPT="..."` | 启动后自动发送一条 prompt，便于无头验证 |
 | `HR_LANG=en\|zh` | 强制界面语言（等同 `?lang=` 深链参数） |
 | `HR_SEARCH="settings=1&demoImage=1"` | 启动时打开设置弹窗 / 附带一张演示图片 |
+| `HR_USER_DATA=/tmp/...` | 临时改写 userData 目录，供自动化冒烟测试隔离使用 |
+| `REMOTE_DEBUGGING_PORT=9222` | 暴露渲染进程 CDP（检查/截图界面） |
 | `npm run verify:features` | 验证模型列表、模型切换、思考等级与图片附件（真实调用 pi） |
+| `node scripts/verify-projects.mjs` | 无头验证项目存储、多会话路由与文件路径校验 |
+| `node scripts/verify-ui.mjs` | 真实界面冒烟（先构建，使用临时 userData） |
 
 ## 下一步可扩展方向
 
-- 会话列表 / 分叉（`SessionManager`、`AgentSessionRuntime.switchSession/fork`）
-- 文件树与 Diff 视图（复用 pi 的 `edit-diff` 工具产出）
+- 会话历史持久化与分叉（`SessionManager` 目前使用 `inMemory()`，`AgentSessionRuntime.fork`）
+- 文件 Diff 视图（复用 pi 的 `edit-diff` 工具产出）
 - MCP 服务器管理（`createMcpExtension` + `DefaultResourceLoader`）
 - 多窗口 / 每个窗口独立工作目录
 - 打包体积优化（pi SDK 依赖较重，可考虑改为 RPC sidecar 分发）
