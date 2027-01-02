@@ -5,7 +5,7 @@
  */
 export const imageStrings = {
   en: {
-    add: 'Add image',
+    add: 'Add',
     addTitle: 'Attach images from your computer — you can also paste or drop them',
     rail: 'Attached images',
     count: '{count} images',
@@ -21,7 +21,7 @@ export const imageStrings = {
     pickFailed: 'Could not open the image picker'
   },
   zh: {
-    add: '添加图片',
+    add: '添加',
     addTitle: '从电脑选择图片，也可以直接粘贴或拖入',
     rail: '已添加的图片',
     count: '{count} 张图片',

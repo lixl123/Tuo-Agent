@@ -505,26 +505,14 @@ export function Composer(props: ComposerProps): React.JSX.Element {
               aria-label={ti('add')}
             >
               <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden>
-                <rect
-                  x="1.8"
-                  y="2.8"
-                  width="12.4"
-                  height="10.4"
-                  rx="2"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                />
                 <path
-                  d="M2.4 11.6 6 8.4l2.4 2.1 2-1.7 3.2 2.8"
+                  d="M8 3.2v9.6M3.2 8h9.6"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="1.3"
-                  strokeLinejoin="round"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
                 />
-                <circle cx="10.6" cy="6" r="1.1" fill="currentColor" />
               </svg>
-              <span>{ti('add')}</span>
             </button>
 
             <button

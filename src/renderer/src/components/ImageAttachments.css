@@ -221,9 +221,6 @@
   line-height: 18px;
 }
 
-.composer-add-image {
-  flex: 0 0 auto;
-}
 
 @keyframes img-att-fade {
   from {

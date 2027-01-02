@@ -1147,6 +1147,16 @@ button {
   white-space: nowrap;
 }
 
+/* Icon-only variant of the chip: a square button that holds a single glyph.
+   Must stay after .composer-chip so the chip padding does not squeeze the
+   icon into a dot. */
+.composer-chip.composer-add-image {
+  flex: 0 0 auto;
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+}
+
 /* --- provider logos ------------------------------------------------ */
 
 /* Vendor logos are brand colours, not design tokens: the tile keeps the
