@@ -8,12 +8,18 @@ import {
   type AppSnapshot,
   type CopyPathRequest,
   type CustomProvider,
+  type FileImageRequest,
+  type FileImageResult,
   type FileListRequest,
   type FileListResult,
   type FilePathRequest,
   type FilePathResult,
+  type FileReadRequest,
+  type FileReadResult,
   type FileSearchRequest,
   type FileSearchResult,
+  type FileWriteRequest,
+  type FileWriteResult,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type ModelOption,
@@ -75,6 +81,15 @@ const bridge = {
   },
   copyPath(request: CopyPathRequest): Promise<FilePathResult> {
     return ipcRenderer.invoke(IPC.copyPath, request)
+  },
+  readProjectFile(request: FileReadRequest): Promise<FileReadResult> {
+    return ipcRenderer.invoke(IPC.readProjectFile, request)
+  },
+  writeProjectFile(request: FileWriteRequest): Promise<FileWriteResult> {
+    return ipcRenderer.invoke(IPC.writeProjectFile, request)
+  },
+  readProjectImage(request: FileImageRequest): Promise<FileImageResult> {
+    return ipcRenderer.invoke(IPC.readProjectImage, request)
   },
   prompt(sessionId: string, request: PromptRequest): Promise<void> {
     return ipcRenderer.invoke(IPC.prompt, sessionId, request)

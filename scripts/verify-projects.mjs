@@ -987,6 +987,38 @@ async function main() {
       'the main process handles the file context menu actions'
     )
 
+    section('Document IPC surface')
+
+    // The sources are already loaded above, so they are reused here.
+    check(
+      protocolSource.includes("readProjectFile: 'files:read'") &&
+        protocolSource.includes("writeProjectFile: 'files:write'") &&
+        protocolSource.includes("readProjectImage: 'files:read-image'") &&
+        protocolSource.includes('readProjectFile(request: FileReadRequest)') &&
+        protocolSource.includes('writeProjectFile(request: FileWriteRequest)') &&
+        protocolSource.includes('readProjectImage(request: FileImageRequest)'),
+      'the document channels are declared in the protocol'
+    )
+    check(
+      preloadSource.includes('readProjectFile(request: FileReadRequest)') &&
+        preloadSource.includes('writeProjectFile(request: FileWriteRequest)') &&
+        preloadSource.includes('readProjectImage(request: FileImageRequest)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.readProjectFile, request)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.writeProjectFile, request)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.readProjectImage, request)'),
+      'the preload bridge exposes the document methods'
+    )
+    check(
+      mainSource.includes('IPC.readProjectFile') &&
+        mainSource.includes('IPC.writeProjectFile') &&
+        mainSource.includes('IPC.readProjectImage'),
+      'the main process handles the document channels'
+    )
+    check(
+      mainSource.includes("'http:'") && mainSource.includes("'https:'") && mainSource.includes("'mailto:'"),
+      'the main process restricts external URLs to http, https and mailto'
+    )
+
     section('File context menu actions')
 
     // The actions are driven with fakes, so the behaviour is checked for real

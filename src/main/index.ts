@@ -22,10 +22,13 @@ import {
   type AddCustomModelRequest,
   type AppInfo,
   type CopyPathRequest,
+  type FileImageRequest,
   type FileListRequest,
   type FilePathRequest,
   type FilePathResult,
+  type FileReadRequest,
   type FileSearchRequest,
+  type FileWriteRequest,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type PromptRequest,
@@ -95,6 +98,16 @@ const fileActionDeps: FileActionDeps = {
   writeText: (text) => clipboard.writeText(text)
 }
 
+/** Only these protocols may be handed to the OS browser. */
+export function isExternalUrl(url: string): boolean {
+  try {
+    const protocol = new URL(url).protocol
+    return protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:'
+  } catch {
+    return false
+  }
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -144,7 +157,7 @@ function createWindow(): void {
   mainWindow.on('leave-full-screen', pushWindowState)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    if (isExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
 
@@ -264,6 +277,19 @@ function registerIpc(): void {
     IPC.copyPath,
     async (_event, request: CopyPathRequest): Promise<FilePathResult> =>
       copyPath(request, fileActionDeps)
+  )
+
+  ipcMain.handle(IPC.readProjectFile, (_event, request: FileReadRequest) =>
+    workspace.readProjectDocument(request?.projectId ?? '', request?.path ?? '')
+  )
+  ipcMain.handle(IPC.writeProjectFile, (_event, request: FileWriteRequest) =>
+    workspace.writeProjectDocument(
+      request?.projectId ?? '',
+      request ?? { projectId: '', path: '', text: '' }
+    )
+  )
+  ipcMain.handle(IPC.readProjectImage, (_event, request: FileImageRequest) =>
+    workspace.readProjectImage(request?.projectId ?? '', request?.path ?? '')
   )
 
   // --- agent sessions ------------------------------------------------
