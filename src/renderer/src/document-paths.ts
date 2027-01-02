@@ -13,6 +13,22 @@ export function documentDirectory(path: string): string {
 }
 
 /**
+ * The schemes that make a reference an URL rather than a path inside the
+ * project. Only these are left to the browser; every other reference is a
+ * path that is resolved against the document.
+ */
+const URL_SCHEME = /^(?:https?|data|file|blob|ftp|mailto|tel|sms|javascript|vbscript):/i
+
+/**
+ * True when the reference is an URL and not a path inside the project. A
+ * path may contain a colon (`notes:2024/plan.md`), so only the known
+ * protocols count.
+ */
+export function isExternalReference(reference: string): boolean {
+  return URL_SCHEME.test(reference)
+}
+
+/**
  * Resolve a reference from a document against the directory of the document.
  *
  * Returns null when the reference is not a project-relative path or when it
@@ -23,9 +39,8 @@ export function resolveDocumentRelativePath(
   reference: string
 ): string | null {
   if (!reference) return null
-  // A root-relative path and anything with a protocol (an URL, a data URL)
-  // are not project relative.
-  if (reference.startsWith('/') || reference.includes(':')) return null
+  // A root-relative path and an URL are not project relative.
+  if (reference.startsWith('/') || isExternalReference(reference)) return null
   let decoded = reference
   try {
     decoded = decodeURIComponent(reference)

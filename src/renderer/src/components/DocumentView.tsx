@@ -5,7 +5,7 @@ import { documentSaveReducer, hasPendingChanges } from '../document-autosave.js'
 import type { DocumentSaveState } from '../document-autosave.js'
 import { renderMarkdown } from '../markdown-renderer.js'
 import { editorLanguageFor, isMarkdownExtension } from '../document-format.js'
-import { documentDirectory, resolveDocumentRelativePath } from '../document-paths.js'
+import { documentDirectory, isExternalReference, resolveDocumentRelativePath } from '../document-paths.js'
 import { CodeEditor } from './CodeEditor.js'
 import './DocumentView.css'
 
@@ -86,12 +86,12 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   const mountedRef = useRef(true)
   // True while a write is running: only one request is in flight at a time.
   const savingRef = useRef(false)
-  // The text that still has to be written, set while a write is running.
-  const requestedTextRef = useRef<string | null>(null)
+  // The write that still has to go out, set while another one is running.
+  // The flag belongs to the request, not to the panel: an overwrite must not
+  // be swallowed by the write that happens to be running.
+  const requestedRef = useRef<{ text: string; force: boolean } | null>(null)
   // The promise of the running write loop.
   const writePromiseRef = useRef<Promise<void>>(Promise.resolve())
-  // Set when the next write must not carry the expected mtime and size.
-  const forceRef = useRef(false)
   // The latest flush, so the unmount cleanup can reach it.
   const flushRef = useRef<(() => Promise<void>) | null>(null)
   // Bumped when the document changes, so a read that is still in flight for
@@ -158,10 +158,8 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
    * refused instead of overwritten.
    */
   const writeOnce = useCallback(
-    async (text: string): Promise<void> => {
+    async (text: string, force: boolean): Promise<void> => {
       const current = stateRef.current
-      const force = forceRef.current
-      forceRef.current = false
       const snapshot: WriteSnapshot = {
         projectId,
         path,
@@ -182,18 +180,22 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
           bom: snapshot.bom,
           eol: snapshot.eol
         })
-        if (!mountedRef.current) return
         if (result.ok) {
           const modifiedAt = result.modifiedAt ?? snapshot.expectedModifiedAt ?? ''
           const size = result.size ?? snapshot.expectedSize ?? 0
-          // The ref is updated right away: a flush that runs before the next
-          // render must not write the same text a second time.
+          // The baseline is updated even when the panel is gone: the write
+          // that follows has to carry the mtime and the size the file has
+          // now, otherwise it is refused as a conflict and the edit is lost.
           stateRef.current = { ...stateRef.current, baseline: text, modifiedAt, size }
-          dispatch({ type: 'save-succeeded', text, modifiedAt, size })
+          if (mountedRef.current) {
+            dispatch({ type: 'save-succeeded', text, modifiedAt, size })
+          }
         } else if (result.conflict) {
-          dispatch({ type: 'save-conflict' })
+          if (mountedRef.current) dispatch({ type: 'save-conflict' })
         } else {
-          dispatch({ type: 'save-failed', error: result.error ?? 'unreadable' })
+          if (mountedRef.current) {
+            dispatch({ type: 'save-failed', error: result.error ?? 'unreadable' })
+          }
         }
       } catch {
         if (mountedRef.current) dispatch({ type: 'save-failed', error: 'unreadable' })
@@ -209,10 +211,13 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
    */
   const startSave = useCallback(
     (text: string, options?: { force?: boolean }): Promise<void> => {
-      if (!options?.force && text === stateRef.current.baseline) {
+      // An overwrite stays an overwrite, even when a newer text replaces the
+      // request it left behind.
+      const force = options?.force === true || requestedRef.current?.force === true
+      if (!force && text === stateRef.current.baseline) {
         return Promise.resolve()
       }
-      requestedTextRef.current = text
+      requestedRef.current = { text, force }
       if (savingRef.current) {
         // A write is already running: it picks the text up.
         return writePromiseRef.current
@@ -220,10 +225,10 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
       savingRef.current = true
       const promise = (async (): Promise<void> => {
         try {
-          while (requestedTextRef.current !== null) {
-            const requested = requestedTextRef.current
-            requestedTextRef.current = null
-            await writeOnce(requested)
+          while (requestedRef.current !== null) {
+            const requested = requestedRef.current
+            requestedRef.current = null
+            await writeOnce(requested.text, requested.force)
           }
         } finally {
           savingRef.current = false
@@ -239,13 +244,25 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   const flush = useCallback(async (): Promise<void> => {
     const current = stateRef.current
     if (!hasPendingChanges(current)) return
-    requestedTextRef.current = current.text
+    requestedRef.current = {
+      text: current.text,
+      force: requestedRef.current?.force === true
+    }
     if (savingRef.current) {
       await writePromiseRef.current
       return
     }
     await startSave(current.text)
   }, [startSave])
+
+  // Whether the panel is on screen. The setup runs again after the double
+  // mount of StrictMode, so the flag is never left behind.
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // Open the document.
   useEffect(() => {
@@ -269,7 +286,6 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   useEffect(() => {
     flushRef.current = flush
     return () => {
-      mountedRef.current = false
       void flushRef.current?.()
     }
   }, [flush])
@@ -280,6 +296,9 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
 
   const handleBack = useCallback(async (): Promise<void> => {
     await flushRef.current?.()
+    // A write that was refused or failed leaves the edit on screen: the
+    // user has to see it before the document is closed.
+    if (hasPendingChanges(stateRef.current)) return
     onBack()
   }, [onBack])
 
@@ -288,7 +307,6 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   }, [readDocument])
 
   const handleOverwrite = useCallback((): void => {
-    forceRef.current = true
     void startSave(stateRef.current.text, { force: true })
   }, [startSave])
 
@@ -309,9 +327,9 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
     let cancelled = false
     for (const image of images) {
       const source = image.getAttribute('src') ?? ''
-      // An URL or a data URL is left alone: the content security policy
-      // decides whether it may be loaded.
-      if (!source || source.includes(':')) continue
+      // An URL is left alone: the content security policy decides whether
+      // it may be loaded. Everything else is a path inside the project.
+      if (!source || isExternalReference(source)) continue
       const target = resolveDocumentRelativePath(directory, source)
       if (!target) {
         replaceWithAltText(image, image.alt || t('doc.imageMissing'))

@@ -107,6 +107,10 @@
   color: var(--ds-label-secondary);
 }
 
+.doc-status-conflict {
+  color: var(--ds-file-amber);
+}
+
 .doc-status-error {
   color: var(--ds-danger-fg);
 }

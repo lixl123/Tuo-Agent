@@ -112,9 +112,8 @@ async function main() {
     } = format
     const { renderMarkdown } = markdown
     const { documentSaveReducer, hasPendingChanges } = autosave
-    const { documentDirectory, resolveDocumentRelativePath } = await import(
-      pathToFileURL(path.join(outDir, 'renderer/src/document-paths.js')).href
-    )
+    const { documentDirectory, isExternalReference, resolveDocumentRelativePath } =
+      await import(pathToFileURL(path.join(outDir, 'renderer/src/document-paths.js')).href)
 
     section('Document file formats')
 
@@ -277,6 +276,20 @@ async function main() {
     check(
       resolveDocumentRelativePath('docs', 'https://example.com/a.png') === null,
       'a reference with a protocol is refused'
+    )
+    check(
+      resolveDocumentRelativePath('docs', 'notes:2024/a.png') === 'docs/notes:2024/a.png',
+      'a colon inside a relative path does not make it an URL'
+    )
+    check(
+      isExternalReference('https://example.com/a.png') &&
+        isExternalReference('data:image/png;base64,AA') &&
+        isExternalReference('file:///etc/passwd'),
+      'the known protocols are recognised as URLs'
+    )
+    check(
+      !isExternalReference('./diagram.png') && !isExternalReference('notes:2024/a.png'),
+      'a relative path is not an URL, even with a colon in it'
     )
     check(
       resolveDocumentRelativePath('docs', 'my%20image.png') === 'docs/my image.png',
