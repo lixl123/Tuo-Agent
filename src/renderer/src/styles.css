@@ -2308,20 +2308,7 @@ button {
   padding: 6px 4px 12px;
 }
 
-/* The document view fills the pane body: no gutter around it, and the pane
-   itself never scrolls — the document does. */
-.file-pane-body.file-pane-body-document {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-
-.file-pane-body.file-pane-body-document > .doc-view {
-  flex: 1 1 auto;
-  height: auto;
-}
-
+/* The file tree fills the pane body: the pane itself scrolls. */
 .file-pane-placeholder {
   padding: 16px 12px;
   color: var(--ds-label-caption);

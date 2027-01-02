@@ -31,13 +31,16 @@ const en = {
   'hint.openDefault': 'Double-click to open with the default app',
   'hint.openDocument': 'Double-click to open in the app',
 
+  'tabs.label': 'Open documents',
+  'tabs.close': 'Close the document',
+  'tabs.unsaved': 'The document has unsaved changes',
+
   'error.outside': 'That path is outside the project folder.',
   'error.not_found': 'That path does not exist.',
   'error.denied': 'Permission denied while reading this path.',
   'error.not_directory': 'That path is not a folder.',
   'error.unreadable': 'This path could not be read.',
 
-  'doc.back': 'Back to files',
   'doc.edit': 'Edit',
   'doc.preview': 'Preview',
   'doc.openDefault': 'Open with Default App',
@@ -83,13 +86,16 @@ const zh: Record<keyof typeof en, string> = {
   'hint.openDefault': '双击用默认程序打开',
   'hint.openDocument': '双击在应用内打开',
 
+  'tabs.label': '已打开的文档',
+  'tabs.close': '关闭文档',
+  'tabs.unsaved': '文档有未保存的改动',
+
   'error.outside': '该路径位于项目文件夹之外。',
   'error.not_found': '该路径不存在。',
   'error.denied': '没有权限读取该路径。',
   'error.not_directory': '该路径不是文件夹。',
   'error.unreadable': '无法读取该路径。',
 
-  'doc.back': '返回文件列表',
   'doc.edit': '编辑',
   'doc.preview': '预览',
   'doc.openDefault': '用默认程序打开',

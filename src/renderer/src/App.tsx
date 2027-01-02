@@ -17,7 +17,11 @@ import { useI18n, useNamespace } from './i18n/index.js'
 import { workspaceStrings } from './i18n/workspace.js'
 import { fileStrings } from './i18n/files.js'
 import { useWindowState } from './window-state.js'
+import { runFileAction } from './file-action-runner.js'
+import type { DocumentSaveState } from './document-autosave.js'
 import { Composer } from './components/Composer.js'
+import { DocumentTabs, CHAT_TAB, type DocumentTab } from './components/DocumentTabs.js'
+import { DocumentView } from './components/DocumentView.js'
 import { FilePane } from './components/FilePane.js'
 import { Hero } from './components/Hero.js'
 import { Markdown } from './components/Markdown.js'
@@ -32,10 +36,6 @@ const FILE_PANE_WIDTH_KEY = 'tuo-agent.file-pane-width'
 const FILE_PANE_MIN = 180
 /** The widest the pane gets while it shows the file tree. */
 const FILE_PANE_MAX_TREE = 480
-/** The widest the pane gets while it shows a document. */
-const FILE_PANE_MAX_DOCUMENT = 720
-/** A document needs more room than the tree: the pane widens to this. */
-const FILE_PANE_DOCUMENT_MIN = 520
 const FILE_PANE_DEFAULT = 280
 
 function readStoredFileWidth(max: number = FILE_PANE_MAX_TREE): number {
@@ -64,15 +64,12 @@ export default function App(): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [filePaneOpen, setFilePaneOpen] = useState(true)
   const [fileWidth, setFileWidth] = useState(() => readStoredFileWidth(FILE_PANE_MAX_TREE))
-  // The width of the pane as it is right now, readable from the mode effect
-  // without making that effect depend on every drag.
-  const fileWidthRef = useRef(fileWidth)
-  fileWidthRef.current = fileWidth
-  // The width the file tree had when a document was opened, restored when
-  // the document closes. Null while the pane shows the tree.
-  const treeWidthRef = useRef<number | null>(null)
-  /** Whether the file pane shows the file tree or an open document. */
-  const [filePaneMode, setFilePaneMode] = useState<'tree' | 'document'>('tree')
+  /** The open documents, one tab each. */
+  const [tabs, setTabs] = useState<DocumentTab[]>([])
+  /** The tab that is on screen: the conversation or a document. */
+  const [activeTab, setActiveTab] = useState<string>(CHAT_TAB)
+  /** The close handler of the document that is on screen, if there is one. */
+  const closeHandlerRef = useRef<(() => Promise<boolean>) | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -116,29 +113,6 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     localStorage.setItem(FILE_PANE_WIDTH_KEY, String(fileWidth))
   }, [fileWidth])
-
-  // A document needs more room than the file tree: the pane widens when a
-  // document opens, and gets the width the tree had back when it closes —
-  // clamped to what the tree allows. Capping the document width instead
-  // would turn a 280-pixel tree into a 480-pixel one for good.
-  useEffect(() => {
-    if (filePaneMode === 'document') {
-      // Remembered once: a second document must not overwrite the width
-      // the tree had.
-      if (treeWidthRef.current === null) treeWidthRef.current = fileWidthRef.current
-      setFileWidth((width) =>
-        Math.min(FILE_PANE_MAX_DOCUMENT, Math.max(width, FILE_PANE_DOCUMENT_MIN))
-      )
-    } else if (treeWidthRef.current !== null) {
-      const remembered = treeWidthRef.current
-      treeWidthRef.current = null
-      setFileWidth(Math.min(remembered, FILE_PANE_MAX_TREE))
-    } else {
-      // The pane never showed a document: it only has to respect the tree
-      // limit, which a stored width above it could exceed.
-      setFileWidth((width) => Math.min(width, FILE_PANE_MAX_TREE))
-    }
-  }, [filePaneMode])
 
   const activeProject = useMemo(
     () => state.projects.find((project) => project.id === state.activeProjectId) ?? null,
@@ -257,9 +231,8 @@ export default function App(): React.JSX.Element {
       event.preventDefault()
       const startX = event.clientX
       const startWidth = fileWidth
-      const max = filePaneMode === 'document' ? FILE_PANE_MAX_DOCUMENT : FILE_PANE_MAX_TREE
       const onMove = (move: PointerEvent): void => {
-        setFileWidth(Math.min(max, Math.max(FILE_PANE_MIN, startWidth + startX - move.clientX)))
+        setFileWidth(Math.min(FILE_PANE_MAX_TREE, Math.max(FILE_PANE_MIN, startWidth + startX - move.clientX)))
       }
       const onUp = (): void => {
         window.removeEventListener('pointermove', onMove)
@@ -268,7 +241,7 @@ export default function App(): React.JSX.Element {
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
     },
-    [fileWidth, filePaneMode]
+    [fileWidth]
   )
 
   const lastUsage = useMemo(() => {
@@ -292,15 +265,106 @@ export default function App(): React.JSX.Element {
   const showHome = !state.loaded || view === 'home' || !activeSession
   const isEmpty = activeChat.entries.length === 0
 
+  /** Open a document of the file tree in the centre column, behind a tab. */
+  const openDocument = useCallback(
+    (document: { path: string; name: string; extension: string }): void => {
+      if (!activeProject) return
+      const id = `${activeProject.id}:${document.path}`
+      setTabs((previous) =>
+        previous.some((tab) => tab.id === id)
+          ? previous.map((tab) =>
+              tab.id === id ? { ...tab, name: document.name, extension: document.extension } : tab
+            )
+          : [
+              ...previous,
+              {
+                id,
+                projectId: activeProject.id,
+                path: document.path,
+                name: document.name,
+                extension: document.extension,
+                status: 'idle'
+              }
+            ]
+      )
+      setActiveTab(id)
+    },
+    [activeProject]
+  )
+
+  /** Take a tab off the bar. */
+  const removeTab = useCallback((id: string): void => {
+    setTabs((previous) => previous.filter((tab) => tab.id !== id))
+    setActiveTab((previous) => (previous === id ? CHAT_TAB : previous))
+  }, [])
+
+  /**
+   * Close a tab. The document that is on screen decides whether it may go:
+   * a pending edit that cannot be written to disk keeps the tab open.
+   */
+  const closeTab = useCallback(
+    async (id: string): Promise<void> => {
+      if (id === CHAT_TAB) return
+      if (activeTab === id) {
+        const handler = closeHandlerRef.current
+        // The handler closes the tab itself when the edit is on disk.
+        if (handler) {
+          await handler()
+          return
+        }
+      }
+      removeTab(id)
+    },
+    [activeTab, removeTab]
+  )
+
+  /** The document on screen registers the way it is closed here. */
+  const registerClose = useCallback((close: (() => Promise<boolean>) | null): void => {
+    closeHandlerRef.current = close
+  }, [])
+
+  /** The tab shows the save state of its document. */
+  const updateTabStatus = useCallback((id: string, status: DocumentSaveState['status']): void => {
+    setTabs((previous) =>
+      previous.map((tab) => (tab.id === id && tab.status !== status ? { ...tab, status } : tab))
+    )
+  }, [])
+
+  /** The document that is on screen, if a tab of its own is active. */
+  const activeDocument = useMemo(
+    () => tabs.find((tab) => tab.id === activeTab) ?? null,
+    [tabs, activeTab]
+  )
+
+  /** The id of the document on screen, readable from stable callbacks. */
+  const activeDocumentIdRef = useRef<string | null>(null)
+  activeDocumentIdRef.current = activeDocument?.id ?? null
+
+  /** The document reports its save state: the tab shows it. */
+  const handleStatusChange = useCallback(
+    (status: DocumentSaveState['status']): void => {
+      const id = activeDocumentIdRef.current
+      if (!id) return
+      updateTabStatus(id, status)
+    },
+    [updateTabStatus]
+  )
+
+  /** The document goes away: its tab leaves the bar. */
+  const handleDocumentClose = useCallback((): void => {
+    const id = activeDocumentIdRef.current
+    if (!id) return
+    removeTab(id)
+  }, [removeTab])
+
   return (
     <div
       className={`frame ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${filePaneOpen ? '' : 'file-collapsed'}`}
       style={
         {
           '--file-pane-width': `${fileWidth}px`,
-          // The grid caps the pane at this share of the window: a document
-          // gets more of it than the file tree.
-          '--file-pane-max': filePaneMode === 'document' ? '56vw' : '38vw'
+          // The grid caps the pane at this share of the window.
+          '--file-pane-max': '38vw'
         } as React.CSSProperties
       }
     >
@@ -392,6 +456,16 @@ export default function App(): React.JSX.Element {
           </div>
         </header>
 
+        {tabs.length > 0 ? (
+          <DocumentTabs
+            tabs={tabs}
+            activeId={activeTab}
+            chatLabel={activeSession?.meta.title || tw('session.untitled')}
+            onSelect={(id) => setActiveTab(id)}
+            onClose={(id) => void closeTab(id)}
+          />
+        ) : null}
+
         {actionError ? (
           <div className="action-error" role="alert">
             <span className="truncate">{tw('error.actionFailed', { reason: actionError })}</span>
@@ -407,7 +481,27 @@ export default function App(): React.JSX.Element {
           </div>
         ) : null}
 
-        {!state.loaded ? (
+        {activeDocument ? (
+          <div className="center-document">
+            <DocumentView
+              key={activeDocument.id}
+              projectId={activeDocument.projectId}
+              path={activeDocument.path}
+              extension={activeDocument.extension}
+              onClose={handleDocumentClose}
+              onOpenDefault={() => {
+                runFileAction(
+                  window.agent.openWithDefault({
+                    projectId: activeDocument.projectId,
+                    path: activeDocument.path
+                  })
+                )
+              }}
+              onRegisterClose={registerClose}
+              onStatusChange={handleStatusChange}
+            />
+          </div>
+        ) : !state.loaded ? (
           <div className="home-scroll">
             <div className="home-loading">{t('strip.starting')}</div>
           </div>
@@ -487,7 +581,7 @@ export default function App(): React.JSX.Element {
         project={activeProject}
         onCollapse={() => setFilePaneOpen(false)}
         onResizeStart={startResize}
-        onModeChange={setFilePaneMode}
+        onOpenDocument={openDocument}
       />
     </div>
   )

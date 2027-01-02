@@ -1,0 +1,106 @@
+/* The tab bar of the centre column: the conversation and the open files. */
+
+.doc-tabs {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 36px;
+  padding: 0 8px;
+  border-bottom: 0.5px solid var(--ds-border-l1);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.doc-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.doc-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 220px;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--ds-label-caption);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  transition: color var(--ds-duration-fast) var(--ds-ease),
+    border-color var(--ds-duration-fast) var(--ds-ease);
+}
+
+.doc-tab:hover {
+  color: var(--ds-label-secondary);
+}
+
+.doc-tab.active {
+  color: var(--ds-label-primary);
+  border-bottom-color: var(--ds-brand);
+}
+
+.doc-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.doc-tab-name {
+  max-width: 160px;
+}
+
+.doc-tab-icon {
+  flex: none;
+}
+
+.doc-tab-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ds-file-amber);
+}
+
+.doc-tab-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-xs);
+  background: transparent;
+  color: var(--ds-label-caption);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.doc-tab-close:hover {
+  background: var(--ds-button-surface-hover);
+  color: var(--ds-label-primary);
+}
+
+/* The document fills the centre column below the tab bar. */
+.center-document {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}

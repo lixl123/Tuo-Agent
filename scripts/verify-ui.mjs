@@ -826,11 +826,6 @@ async function main() {
 
   console.log('\nDocument view')
   const guidePath = path.join(alpha, 'docs', 'guide.md')
-  /** The width the app gives the file pane, in pixels. */
-  const appPaneWidth = () =>
-    cdp.eval(
-      `parseFloat(document.querySelector('.frame').style.getPropertyValue('--file-pane-width'))`
-    )
   /**
    * Ask the file pane for a width and measure what it really gets. The grid
    * animates the width and React writes the variable again, so the request is
@@ -897,6 +892,14 @@ async function main() {
     if (!point) throw new Error(`the file row ${name} is not listed`)
     await cdp.doubleClick(point.x, point.y)
   }
+  /** Close the document that is on screen, through the tab of its own. */
+  const closeTab = async () => {
+    await cdp.eval(`(() => {
+      const button = document.querySelector('.doc-tab-file.active .doc-tab-close')
+      if (!button) throw new Error('the open document has no tab to close')
+      button.click()
+    })()`)
+  }
   /** Click the button of the mode toggle that carries the given label. */
   const clickMode = async (label) => {
     await cdp.eval(`(() => {
@@ -950,10 +953,22 @@ async function main() {
     Math.abs(treePane.width - treePane.allowed) <= 1,
     `the file tree caps the pane at its share of the window (${treePane.width.toFixed(0)}px)`
   )
-  // The width the file tree has before the first document is opened.
-  const treeWidthBefore = await appPaneWidth()
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'document view opened')
+  // The document opens in the centre column, behind a tab of its own.
+  const tabState = await cdp.eval(`(() => {
+    const tabs = [...document.querySelectorAll('.doc-tab')]
+    const fileTab = document.querySelector('.doc-tab-file')
+    return {
+      count: tabs.length,
+      names: tabs.map((tab) => tab.querySelector('.doc-tab-name')?.textContent ?? ''),
+      active: fileTab?.classList.contains('active') ?? false,
+      inCentre: !!document.querySelector('.center-document .doc-view')
+    }
+  })()`)
+  check(tabState.count === 2, `the tab bar holds the conversation and the document (${tabState.count} tabs)`)
+  check(tabState.active, 'the tab of the document that was opened is active')
+  check(tabState.inCentre, 'the document opens in the centre column')
   // The body of the document is rendered once the file has been read.
   await waitForLoaded()
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-rendered')`), 'the document is rendered')
@@ -1055,15 +1070,10 @@ async function main() {
     button.click()
   })()`)
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-conflict')`), 'the conflict banner is gone')
-  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
-  // The file tree gets the width it had before the document was opened:
-  // the document only borrowed the pane.
-  const treeAppWidth = await appPaneWidth()
-  check(
-    treeAppWidth === treeWidthBefore,
-    `the file tree gets its width back when the document closes (${treeAppWidth}px, was ${treeWidthBefore}px)`
-  )
+  // The tab bar goes away with the last document.
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-tabs')`), 'the tab bar goes away')
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens again')
   await waitForLoaded()
@@ -1091,7 +1101,7 @@ async function main() {
     (await saveStatus()) === 'Unsaved changes',
     'the edit is still unsaved when the document is closed'
   )
-  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes with the pending edit')
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens after the edit')
@@ -1105,8 +1115,29 @@ async function main() {
     'the pending edit reaches the file on disk'
   )
 
+  // Leaving a tab flushes the pending edit of the document that goes away:
+  // the chat tab takes its place.
+  await clickMode('Edit')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.cm-content')`), 'the source editor is back')
+  await focusEditor()
+  await typeIntoEditor('switchmark')
+  await waitFor(async () => (await saveStatus()) === 'Unsaved changes', 'the document turns dirty again')
+  await cdp.eval(`document.querySelector('.doc-tab-chat').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document leaves the centre column')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.composer-card')`), 'the chat is back')
+  check(
+    fs.readFileSync(guidePath, 'utf8').includes('switchmark'),
+    'the pending edit reaches the file on disk when the tab is left'
+  )
+  // The document is still on the bar: its tab waits for the user.
+  const tabList = await cdp.eval(`[...document.querySelectorAll('.doc-tab-file .doc-tab-name')].map((e) => e.textContent)`)
+  check(tabList.includes('guide.md'), 'the tab of the document stays on the bar')
+  await openDocument('guide.md')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens again')
+  await waitForLoaded()
+
   // A plain text document has no preview: it is only edited as source.
-  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
   await openDocument('notes.txt')
   await waitForLoaded()
@@ -1118,23 +1149,9 @@ async function main() {
   check(textDocument.text.includes('plain notes'), 'a text document opens in the editor')
   check(!textDocument.toggle, 'a text document has no preview mode')
 
-  // The document mode lifts the cap of the file pane, so it can grow past
-  // the 480 pixels the file tree is limited to.
-  const documentAppWidth = await appPaneWidth()
-  check(
-    documentAppWidth > 480,
-    `the document mode widens the pane past the 480 pixels of the file tree (${documentAppWidth}px)`
-  )
-  const documentPane = await measurePane('600px')
-  check(
-    Math.abs(documentPane.width - documentPane.allowed) <= 1,
-    `the document pane takes the width it asks for (${documentPane.width.toFixed(0)}px)`
-  )
-  check(documentPane.max === '56vw', `the document mode lifts the cap of the file pane (${documentPane.max})`)
-
   // A file that is not valid UTF-8 opens read-only: the text is on screen,
   // and it cannot be edited.
-  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the text document closes')
   await openDocument('latin.txt')
   await waitFor(
@@ -1153,14 +1170,14 @@ async function main() {
   // The file is deleted while it is being edited: every write fails, so
   // going back has to offer a way out instead of doing nothing.
   const scratchPath = path.join(alpha, 'docs', 'scratch.txt')
-  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the read-only document closes')
   await openDocument('scratch.txt')
   await waitForLoaded()
   await focusEditor()
   await typeIntoEditor('lostedit')
   fs.rmSync(scratchPath)
-  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await closeTab()
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-notice-error')`), 'going back says the file could not be saved')
   const closeFailed = await cdp.eval(`({
     text: document.querySelector('.doc-notice-error .doc-notice-text')?.textContent ?? '',
@@ -1184,7 +1201,7 @@ async function main() {
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-error')`), 'the missing document reports the error')
   const readError = await cdp.eval(`document.querySelector('.doc-error')?.textContent ?? ''`)
   check(/does not exist/i.test(readError), `a missing document says it does not exist (${readError})`)
-  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the missing document closes')
 
   console.log('\nSecond project and session switching')

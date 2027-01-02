@@ -119,7 +119,7 @@ src/
   renderer/src/document-paths.ts  Relative-path resolution inside a document (pure)
   renderer/src/file-action-runner.ts  Runs a file-pane OS action and logs its failure
   renderer/src/window-state.ts  Window/fullscreen state → CSS hooks on the document element
-  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, DocumentView, CodeEditor, ProviderLogo, …
+  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, DocumentView, DocumentTabs, CodeEditor, ProviderLogo, …
   renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces (composer, images, …) + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
@@ -167,19 +167,29 @@ src/
   project-relative path. The main process resolves every path with the same
   `resolveInsideRoot` rules as the listing, so nothing outside the project can be opened.
 - **Double-clicking a file row opens it** — a document extension (see *Document view* below)
-  opens in the pane itself; every other file is handed to the OS default application, the same
-  action as the context menu's "Open with Default App", over the same `files:open-with-default`
-  channel, so the path is validated by the main process exactly as before. The row is a `<button>`,
-  so Enter opens it too. A single click does nothing, and a double click on a *folder* expands it
-  once instead of toggling it twice (the second click of the series is ignored via `event.detail`).
+  opens in the **centre column**, behind a tab of its own; every other file is handed to the OS
+  default application, the same action as the context menu's "Open with Default App", over the same
+  `files:open-with-default` channel, so the path is validated by the main process exactly as
+  before. The row is a `<button>`, so Enter opens it too. A single click does nothing, and a
+  double click on a *folder* expands it once instead of toggling it twice (the second click of the
+  series is ignored via `event.detail`).
 
 ### Document view
 
-The file pane doubles as a document viewer. A file whose extension is in `DOCUMENT_EXTENSIONS`
+The centre column is a tabbed workbench: the conversation on the left, every open document behind
+a tab of its own. A file whose extension is in `DOCUMENT_EXTENSIONS`
 (`src/renderer/src/document-format.ts`: `md`, `markdown`, `txt`, `json`, `yml`, `yaml`, `toml`)
-opens **inside the pane** on a double click; every other file still goes to the OS default
-application. The back button (and a project change) puts the tree back, flushing the pending
-edit first.
+opens in the centre column on a double click; every other file still goes to the OS default
+application. The file pane keeps listing the project folder — it never shows a document.
+
+- **Tabs.** `components/DocumentTabs.tsx` draws the bar under the top strip: the chat tab, then
+  one tab per document (file icon, name, a dot while the document has unsaved changes, and a close
+  button). The tab bar only appears once a document is open. `App.tsx` owns the tab list and the
+  active tab; the document of the active tab is the only one that is mounted, so switching tabs
+  flushes the pending edit of the document that goes away.
+- **Closing.** The close button of the active tab goes through the document itself
+  (`onRegisterClose`): the pending edit is written to disk first, and a document that cannot be
+  saved stays open and says why, with a way to discard the changes.
 
 - **Rendering.** Markdown (`.md`, `.markdown`) is rendered by `markdown-it`
   (`renderer/src/markdown-renderer.ts`, `html: false`, so a file can never inject markup); the
@@ -382,7 +392,8 @@ settings, user-added models (MiniMax, Kimi presets), multi-project workspace (pr
 per-project conversations with per-session hosts, background runs, persisted project/session
 state), right-hand lazily loaded file pane with path validation, file pane context menu
 (open containing folder, open with default app, copy path) and double-click to open a file with
-the default app, in-app document view (markdown rendering with a source toggle, CodeMirror 6
+the default app, a tabbed centre column (the conversation plus one tab per open document) with an
+in-app document view (markdown rendering with a source toggle, CodeMirror 6
 editing, autosave to disk, conflict banner), in-app update check with a download-and-install flow
 (settings → 通用 → 更新).
 

@@ -19,14 +19,20 @@ export interface DocumentViewProps {
   projectId: string
   /** Project-relative path of the open document. */
   path: string
-  /** File name shown in the header. */
-  name: string
   /** Extension without the dot, lowercased. */
   extension: string
-  /** Called when the user goes back to the file tree. */
-  onBack: () => void
+  /** Called when the document may be closed: the tab goes away. */
+  onClose?: () => void
   /** Called when the user asks the OS to open the file. */
   onOpenDefault: () => void
+  /**
+   * Hands the app a way to close the document. The handler returns false
+   * when the pending edit could not be written to disk: the document then
+   * stays open and says why.
+   */
+  onRegisterClose?: (close: (() => Promise<boolean>) | null) => void
+  /** Reports the save state, so the tab can show it. */
+  onStatusChange?: (status: DocumentSaveState['status']) => void
 }
 
 /** How the document itself was opened. */
@@ -62,9 +68,10 @@ const INITIAL_STATE: DocumentSaveState = {
 }
 
 /**
- * The document view: one open file in the right-hand pane. A markdown file
- * can be read as rendered text or edited as source, every other document is
- * edited as source only. Edits are written back to disk automatically.
+ * The document view: one open file in the centre column, behind a tab. A
+ * markdown file can be read as rendered text or edited as source, every
+ * other document is edited as source only. Edits are written back to disk
+ * automatically.
  *
  * The panel is keyed by the document it shows, so opening another file
  * remounts it: the pending edit of the old file is flushed to disk before it
@@ -75,7 +82,8 @@ export function DocumentView(props: DocumentViewProps): React.JSX.Element {
 }
 
 function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
-  const { projectId, path, name, extension, onBack, onOpenDefault } = props
+  const { projectId, path, extension, onClose, onOpenDefault, onRegisterClose, onStatusChange } =
+    props
   const t = useNamespace(fileStrings)
 
   const [state, dispatch] = useReducer(documentSaveReducer, INITIAL_STATE)
@@ -322,26 +330,44 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   // A read-only editor never changes its text, so there is nothing to save.
   const ignoreChange = useCallback((): void => {}, [])
 
-  const handleBack = useCallback(async (): Promise<void> => {
+  /**
+   * Close the document. The pending edit is written to disk first: a write
+   * that was refused or failed leaves the edit on screen, so the document
+   * stays open and the user is told why.
+   */
+  const handleClose = useCallback(async (): Promise<boolean> => {
     await flushRef.current?.()
-    // A write that was refused or failed leaves the edit on screen: the
-    // user has to see it before the document is closed, and is told why the
-    // document stays open.
     if (hasPendingChanges(stateRef.current)) {
       setCloseFailed(true)
-      return
+      return false
     }
-    onBack()
-  }, [onBack])
+    onClose?.()
+    return true
+  }, [onClose])
 
-  /** Drop the pending edit and go back to the file tree. */
+  /** Drop the pending edit and close the document. */
   const handleDiscard = useCallback((): void => {
     // A write that is already in flight is the last one; the unmount flush
     // and the debounce timer stop at the flag.
     discardedRef.current = true
     requestedRef.current = null
-    onBack()
-  }, [onBack])
+    onClose?.()
+  }, [onClose])
+
+  // The app closes the document through this handler: the tab button does
+  // not close a document that still holds an unsaved edit.
+  useEffect(() => {
+    if (!onRegisterClose) return
+    onRegisterClose(handleClose)
+    return () => {
+      onRegisterClose(null)
+    }
+  }, [handleClose, onRegisterClose])
+
+  // The tab shows the save state of the document.
+  useEffect(() => {
+    onStatusChange?.(state.status)
+  }, [onStatusChange, state.status])
 
   // The way back is open again once the document matches the disk.
   useEffect(() => {
@@ -483,33 +509,10 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   return (
     <div className="doc-view">
       <header className="doc-head">
-        <button
-          type="button"
-          className="icon-button doc-back"
-          onClick={() => void handleBack()}
-          title={t('doc.back')}
-          aria-label={t('doc.back')}
-        >
-          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
-            <path
-              d="M10 3.5 5.5 8l4.5 4.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
         <div className="doc-head-title">
-          <span className="doc-head-name truncate" title={path}>
-            {name}
+          <span className="doc-head-path truncate" title={path}>
+            {path}
           </span>
-          {directory ? (
-            <span className="doc-head-path truncate" title={directory}>
-              {directory}
-            </span>
-          ) : null}
         </div>
         <div className="doc-head-actions">
           {isMarkdown && load.status !== 'notUtf8' ? (

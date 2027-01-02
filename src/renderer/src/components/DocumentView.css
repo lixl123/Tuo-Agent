@@ -29,17 +29,10 @@
   min-width: 0;
 }
 
-.doc-head-name {
-  flex: 0 1 auto;
-  color: var(--ds-label-primary);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
 .doc-head-path {
   flex: 0 1 auto;
   color: var(--ds-label-caption);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .doc-head-actions {
@@ -197,6 +190,7 @@
 }
 
 .doc-rendered {
+  max-width: var(--ds-chat-content-width);
   padding: 14px 16px 40px;
   color: var(--ds-label-secondary);
   font-size: 13px;
