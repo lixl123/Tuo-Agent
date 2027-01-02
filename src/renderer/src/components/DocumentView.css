@@ -1,0 +1,239 @@
+/* The in-app document view: one open file in the right-hand pane. */
+
+.doc-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--ds-bg-base);
+  color: var(--ds-label-secondary);
+}
+
+.doc-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 10px 0 6px;
+  border-bottom: 0.5px solid var(--ds-border-l1);
+}
+
+.doc-head-title {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.doc-head-name {
+  flex: 0 1 auto;
+  color: var(--ds-label-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.doc-head-path {
+  flex: 0 1 auto;
+  color: var(--ds-label-caption);
+  font-size: 11px;
+}
+
+.doc-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.doc-mode-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-button-surface);
+}
+
+.doc-mode-button {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--ds-radius-xs);
+  background: transparent;
+  color: var(--ds-label-caption);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11.5px;
+}
+
+.doc-mode-button:hover {
+  color: var(--ds-label-primary);
+}
+
+.doc-mode-button.active {
+  background: var(--ds-bg-layer-2);
+  color: var(--ds-label-primary);
+}
+
+.doc-open-default {
+  padding: 3px 8px;
+  border: 0.5px solid var(--ds-button-border);
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--ds-label-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.doc-open-default:hover {
+  background: var(--ds-button-surface-hover);
+  color: var(--ds-label-primary);
+}
+
+.doc-status {
+  color: var(--ds-label-caption);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.doc-status-dirty {
+  color: var(--ds-file-amber);
+}
+
+.doc-status-saving {
+  color: var(--ds-label-secondary);
+}
+
+.doc-status-conflict {
+  color: var(--ds-file-amber);
+}
+
+.doc-status-error {
+  color: var(--ds-danger-fg);
+}
+
+.doc-conflict {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 0.5px solid var(--ds-border-l2);
+  background: var(--ds-bg-layer-1);
+  color: var(--ds-file-amber);
+  font-size: 12px;
+}
+
+.doc-conflict-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.doc-bar-button {
+  flex: none;
+  padding: 2px 8px;
+  border: 0.5px solid var(--ds-button-border);
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--ds-label-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.doc-bar-button:hover {
+  background: var(--ds-button-surface-hover);
+  color: var(--ds-label-primary);
+}
+
+.doc-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* A bar above the body: a notice, or a way out when the file cannot be
+   saved. */
+.doc-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 0.5px solid var(--ds-border-l2);
+  background: var(--ds-bg-layer-1);
+  color: var(--ds-label-secondary);
+  font-size: 12px;
+}
+
+.doc-notice-error {
+  color: var(--ds-danger-fg);
+}
+
+.doc-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.doc-placeholder,
+.doc-too-large,
+.doc-error {
+  padding: 16px 18px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.doc-placeholder,
+.doc-too-large {
+  color: var(--ds-label-caption);
+}
+
+.doc-error {
+  color: var(--ds-danger-fg);
+}
+
+.doc-rendered {
+  padding: 14px 16px 40px;
+  color: var(--ds-label-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.doc-rendered a {
+  color: var(--ds-file-blue);
+  text-decoration: underline;
+}
+
+.doc-rendered img {
+  max-width: 100%;
+  border-radius: var(--ds-radius-sm);
+}
+
+.doc-image-missing {
+  color: var(--ds-label-caption);
+  font-size: 12px;
+}
+
+/* The source view fills the pane, so the editor has to have a height of its
+   own: the CodeMirror host is a plain box without one. */
+.doc-source {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.doc-source .code-editor {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.doc-source .code-editor .cm-editor {
+  height: 100%;
+}

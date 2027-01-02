@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentHost } from './agent-host.js'
+import { isExternalUrl, isSamePage } from './external-url.js'
 import { WorkspaceService } from './workspace.js'
 import {
   copyPath,
@@ -22,10 +23,13 @@ import {
   type AddCustomModelRequest,
   type AppInfo,
   type CopyPathRequest,
+  type FileImageRequest,
   type FileListRequest,
   type FilePathRequest,
   type FilePathResult,
+  type FileReadRequest,
   type FileSearchRequest,
+  type FileWriteRequest,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type PromptRequest,
@@ -144,8 +148,26 @@ function createWindow(): void {
   mainWindow.on('leave-full-screen', pushWindowState)
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    if (isExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+
+  // A reload of the page that is already open must stay possible (the Vite
+  // dev client does a full reload when HMR cannot patch), but a remote page
+  // must never take over the window: it would run with the preload bridge and
+  // with it the project file IPC. So only a navigation to a different URL is
+  // refused; links meant for a browser go through the window open handler.
+  const currentUrl = (): string => {
+    try {
+      return mainWindow?.webContents.getURL() ?? ''
+    } catch {
+      return ''
+    }
+  }
+  mainWindow.webContents.on('will-navigate', (event) => {
+    if (!isSamePage(event.url, currentUrl())) {
+      event.preventDefault()
+    }
   })
 
   // HR_LANG=en|zh forces a locale, HR_SEARCH adds query params (deep links).
@@ -264,6 +286,19 @@ function registerIpc(): void {
     IPC.copyPath,
     async (_event, request: CopyPathRequest): Promise<FilePathResult> =>
       copyPath(request, fileActionDeps)
+  )
+
+  ipcMain.handle(IPC.readProjectFile, (_event, request: FileReadRequest) =>
+    workspace.readProjectDocument(request?.projectId ?? '', request?.path ?? '')
+  )
+  ipcMain.handle(IPC.writeProjectFile, (_event, request: FileWriteRequest) =>
+    workspace.writeProjectDocument(
+      request?.projectId ?? '',
+      request ?? { projectId: '', path: '', text: '' }
+    )
+  )
+  ipcMain.handle(IPC.readProjectImage, (_event, request: FileImageRequest) =>
+    workspace.readProjectImage(request?.projectId ?? '', request?.path ?? '')
   )
 
   // --- agent sessions ------------------------------------------------

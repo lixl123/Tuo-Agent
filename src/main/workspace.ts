@@ -9,11 +9,15 @@ import {
   type AgentUiEvent,
   type AppSnapshot,
   type CustomProvider,
+  type FileImageResult,
   type FileListRequest,
   type FileListResult,
   type FilePathOutcome,
+  type FileReadResult,
   type FileSearchRequest,
   type FileSearchResult,
+  type FileWriteRequest,
+  type FileWriteResult,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type ModelOption,
@@ -28,6 +32,11 @@ import {
   type WorkspaceEvent
 } from '../shared/protocol.js'
 import { CustomProviderStore, findPreset } from './custom-providers.js'
+import {
+  readProjectDocument as readDocument,
+  readProjectImage as readImage,
+  writeProjectDocument as writeDocument
+} from './document-io.js'
 import { fileErrorCode, listProjectDirectory, resolveProjectEntry, searchProjectFiles } from './project-files.js'
 import {
   ProjectStore,
@@ -568,6 +577,48 @@ export class WorkspaceService {
       }
     } catch (error) {
       return { error: fileErrorCode(error) }
+    }
+  }
+
+  /** Read a project text file for the document view. */
+  async readProjectDocument(projectId: string, relativePath: string): Promise<FileReadResult> {
+    const project = projectId ? this.projects.get(projectId) : undefined
+    if (!project) {
+      return { ok: false, error: 'not_found' }
+    }
+    try {
+      return await readDocument(project.path, relativePath)
+    } catch (error) {
+      return { ok: false, error: fileErrorCode(error) }
+    }
+  }
+
+  /** Write a project text file back, refusing to overwrite outside changes. */
+  async writeProjectDocument(
+    projectId: string,
+    request: FileWriteRequest
+  ): Promise<FileWriteResult> {
+    const project = projectId ? this.projects.get(projectId) : undefined
+    if (!project) {
+      return { ok: false, error: 'not_found' }
+    }
+    try {
+      return await writeDocument(project.path, request)
+    } catch (error) {
+      return { ok: false, error: fileErrorCode(error) }
+    }
+  }
+
+  /** Read a project image as a data URL. */
+  async readProjectImage(projectId: string, relativePath: string): Promise<FileImageResult> {
+    const project = projectId ? this.projects.get(projectId) : undefined
+    if (!project) {
+      return { ok: false, error: 'not_found' }
+    }
+    try {
+      return await readImage(project.path, relativePath)
+    } catch (error) {
+      return { ok: false, error: fileErrorCode(error) }
     }
   }
 

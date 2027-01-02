@@ -65,6 +65,8 @@ function buildModules(outDir) {
     path.join(repoRoot, 'src/main/project-files.ts'),
     path.join(repoRoot, 'src/main/workspace.ts'),
     path.join(repoRoot, 'src/main/file-actions.ts'),
+    path.join(repoRoot, 'src/main/document-io.ts'),
+    path.join(repoRoot, 'src/main/external-url.ts'),
     '--outDir',
     outDir,
     '--rootDir',
@@ -233,6 +235,10 @@ async function main() {
     const fileActionsModule = await import(
       pathToFileURL(path.join(outDir, 'main/file-actions.js')).href
     )
+    const externalUrlModule = await import(
+      pathToFileURL(path.join(outDir, 'main/external-url.js')).href
+    )
+    const { isExternalUrl, isSamePage } = externalUrlModule
     const { ProjectStore, sanitizeWorkspace } = storeModule
     const { WorkspaceService } = workspaceModule
     const { showInFolder, openWithDefault, copyPath } = fileActionsModule
@@ -690,6 +696,143 @@ async function main() {
     const listingUnknown = await service2.listProjectFiles({ projectId: 'missing-project', path: '' })
     check(listingUnknown.error === 'not_found', 'unknown project returns not_found')
 
+    section('Document read and write')
+
+    const docProject = path.join(tempRoot, 'doc-project')
+    fs.mkdirSync(path.join(docProject, 'docs'), { recursive: true })
+    fs.writeFileSync(path.join(docProject, 'plain.md'), '# Title\n\nBody text.\n')
+    fs.writeFileSync(path.join(docProject, 'docs', 'crlf.md'), 'a\r\nb\r\n')
+    fs.writeFileSync(path.join(docProject, 'bom.md'), '\ufeff# BOM\n')
+    fs.writeFileSync(path.join(docProject, 'binary.md'), Buffer.from([0xff, 0xfe, 0x00, 0x01]))
+    fs.writeFileSync(path.join(docProject, 'huge.md'), 'x'.repeat(3 * 1024 * 1024))
+    fs.writeFileSync(path.join(docProject, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    fs.writeFileSync(path.join(docProject, 'twice.md'), 'one\n')
+    fs.mkdirSync(path.join(docProject, 'folder.png'), { recursive: true })
+    fs.chmodSync(path.join(docProject, 'plain.md'), 0o600)
+
+    await service2.addProject(docProject)
+    const docProjectId = (await service2.getSnapshot()).projects.find((p) => p.path === docProject).id
+
+    const readPlain = await service2.readProjectDocument(docProjectId, 'plain.md')
+    check(readPlain.ok && readPlain.text === '# Title\n\nBody text.\n', 'a markdown file reads back verbatim')
+    check(readPlain.size === 20 && typeof readPlain.modifiedAt === 'string', 'the read result carries size and mtime')
+    check(readPlain.eol === '\n' && readPlain.bom === false, 'a unix file reports LF and no BOM')
+
+    const readCrlf = await service2.readProjectDocument(docProjectId, 'docs/crlf.md')
+    check(readCrlf.eol === '\r\n', 'a CRLF file reports CRLF as its line ending')
+
+    const readBom = await service2.readProjectDocument(docProjectId, 'bom.md')
+    check(readBom.bom === true && readBom.text === '# BOM\n', 'a BOM file reports the BOM and strips it from the text')
+
+    const readBinary = await service2.readProjectDocument(docProjectId, 'binary.md')
+    check(
+      readBinary.notUtf8 === true && typeof readBinary.text === 'string',
+      'a non-UTF-8 file is reported and decoded for display only'
+    )
+
+    const readHuge = await service2.readProjectDocument(docProjectId, 'huge.md')
+    check(readHuge.tooLarge === true && readHuge.text === undefined, 'a file over 2 MB is refused')
+
+    const readOutside = await service2.readProjectDocument(docProjectId, '../outside.md')
+    check(readOutside.ok === false && readOutside.error === 'outside', 'reading outside the project is refused')
+    const readMissing = await service2.readProjectDocument(docProjectId, 'nope.md')
+    check(readMissing.ok === false && readMissing.error === 'not_found', 'reading a missing file reports not_found')
+
+    const writePlain = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'plain.md',
+      text: '# New\n',
+      expectedModifiedAt: readPlain.modifiedAt,
+      expectedSize: readPlain.size
+    })
+    check(writePlain.ok && fs.readFileSync(path.join(docProject, 'plain.md'), 'utf8') === '# New\n', 'a write with the current mtime lands on disk')
+
+    const staleWrite = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'plain.md',
+      text: '# Stale\n',
+      expectedModifiedAt: readPlain.modifiedAt,
+      expectedSize: readPlain.size
+    })
+    check(staleWrite.conflict === true && fs.readFileSync(path.join(docProject, 'plain.md'), 'utf8') === '# New\n', 'a write with a stale mtime is refused and the file is untouched')
+
+    const staleSizeWrite = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'plain.md',
+      text: '# Stale\n',
+      expectedModifiedAt: writePlain.modifiedAt,
+      expectedSize: 999999
+    })
+    check(staleSizeWrite.conflict === true, 'a write with a stale size is refused')
+
+    const writeCrlf = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'docs/crlf.md',
+      text: 'x\ny\n',
+      expectedModifiedAt: readCrlf.modifiedAt,
+      expectedSize: readCrlf.size,
+      eol: '\r\n'
+    })
+    check(writeCrlf.ok && fs.readFileSync(path.join(docProject, 'docs', 'crlf.md'), 'utf8') === 'x\r\ny\r\n', 'a write keeps the CRLF line endings')
+
+    const writeBom = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'bom.md',
+      text: '# New BOM\n',
+      expectedModifiedAt: readBom.modifiedAt,
+      expectedSize: readBom.size,
+      bom: true
+    })
+    const bomBytes = fs.readFileSync(path.join(docProject, 'bom.md'))
+    check(writeBom.ok && bomBytes[0] === 0xef && bomBytes[1] === 0xbb && bomBytes[2] === 0xbf, 'a write keeps the UTF-8 BOM')
+
+    const plainMode = fs.statSync(path.join(docProject, 'plain.md')).mode & 0o777
+    check(plainMode === 0o600, 'a write keeps the file permission bits')
+
+    // Two saves in a row: the second one relies on the size the first write
+    // reported, so the write result has to carry the new size.
+    const readTwice = await service2.readProjectDocument(docProjectId, 'twice.md')
+    const saveTwiceOne = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'twice.md',
+      text: 'two\n',
+      expectedModifiedAt: readTwice.modifiedAt,
+      expectedSize: readTwice.size
+    })
+    const saveTwiceTwo = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'twice.md',
+      text: 'three\n',
+      expectedModifiedAt: saveTwiceOne.modifiedAt,
+      expectedSize: saveTwiceOne.size
+    })
+    check(
+      saveTwiceOne.ok === true && saveTwiceOne.size === 4 &&
+        saveTwiceTwo.ok === true && saveTwiceTwo.conflict !== true &&
+        fs.readFileSync(path.join(docProject, 'twice.md'), 'utf8') === 'three\n',
+      'two saves in a row succeed when the second uses the size the first write reported'
+    )
+
+    const writeDirectory = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'folder.png',
+      text: 'x'
+    })
+    check(
+      writeDirectory.ok === false && writeDirectory.error === 'not_directory',
+      'writing to a directory is refused'
+    )
+
+    const image = await service2.readProjectImage(docProjectId, 'logo.png')
+    check(image.ok && image.dataUrl?.startsWith('data:image/png;base64,'), 'an image reads back as a data URL')
+    const notImage = await service2.readProjectImage(docProjectId, 'plain.md')
+    check(notImage.ok === false, 'a non-image file is not served as an image')
+    const imageDirectory = await service2.readProjectImage(docProjectId, 'folder.png')
+    check(
+      imageDirectory.ok === false && imageDirectory.error === 'not_directory',
+      'a directory is not served as an image'
+    )
+
     section('Resolving project paths for the file context menu')
 
     const readmeReal = fs.realpathSync(path.join(projectFiles, 'README.md'))
@@ -850,6 +993,80 @@ async function main() {
         mainSource.includes('shell.openPath') &&
         mainSource.includes('clipboard.writeText'),
       'the main process handles the file context menu actions'
+    )
+
+    section('Document IPC surface')
+
+    // The sources are already loaded above, so they are reused here.
+    check(
+      protocolSource.includes("readProjectFile: 'files:read'") &&
+        protocolSource.includes("writeProjectFile: 'files:write'") &&
+        protocolSource.includes("readProjectImage: 'files:read-image'") &&
+        protocolSource.includes('readProjectFile(request: FileReadRequest)') &&
+        protocolSource.includes('writeProjectFile(request: FileWriteRequest)') &&
+        protocolSource.includes('readProjectImage(request: FileImageRequest)'),
+      'the document channels are declared in the protocol'
+    )
+    check(
+      preloadSource.includes('readProjectFile(request: FileReadRequest)') &&
+        preloadSource.includes('writeProjectFile(request: FileWriteRequest)') &&
+        preloadSource.includes('readProjectImage(request: FileImageRequest)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.readProjectFile, request)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.writeProjectFile, request)') &&
+        preloadSource.includes('ipcRenderer.invoke(IPC.readProjectImage, request)'),
+      'the preload bridge exposes the document methods'
+    )
+    check(
+      mainSource.includes('IPC.readProjectFile') &&
+        mainSource.includes('IPC.writeProjectFile') &&
+        mainSource.includes('IPC.readProjectImage'),
+      'the main process handles the document channels'
+    )
+
+    section('External URL allowlist')
+
+    // The allowlist is the only thing standing between a URL and the OS
+    // browser, so it is checked by behaviour instead of by reading the source.
+    check(isExternalUrl('https://example.com/a'), 'an https URL may be opened externally')
+    check(isExternalUrl('http://example.com'), 'an http URL may be opened externally')
+    check(isExternalUrl('mailto:someone@example.com'), 'a mailto URL may be opened externally')
+    check(!isExternalUrl('file:///etc/passwd'), 'a file URL is never opened externally')
+    check(!isExternalUrl('javascript:alert(1)'), 'a javascript URL is never opened externally')
+    check(!isExternalUrl('data:text/html,<script>'), 'a data URL is never opened externally')
+    check(!isExternalUrl('not a url'), 'a malformed URL is never opened externally')
+    check(
+      mainSource.includes("from './external-url.js'") && mainSource.includes('isExternalUrl(url)'),
+      'the window open handler goes through the allowlist'
+    )
+
+    section('Same page navigation')
+
+    // A reload of the page that is already open has to stay possible (the
+    // Vite dev client does a full reload when HMR cannot patch), while a
+    // remote page must never take over the window.
+    check(
+      isSamePage('http://localhost:5173/', 'http://localhost:5173/'),
+      'a reload of the same URL is the same page'
+    )
+    check(
+      isSamePage('http://localhost:5173/#top', 'http://localhost:5173/'),
+      'a fragment does not make a new page'
+    )
+    check(
+      isSamePage('http://localhost:5173', 'http://localhost:5173/'),
+      'a missing trailing slash does not make a new page'
+    )
+    check(
+      !isSamePage('https://example.com/', 'http://localhost:5173/'),
+      'a remote page is not the same page'
+    )
+    check(
+      !isSamePage('http://localhost:5173/other', 'http://localhost:5173/'),
+      'another path is not the same page'
+    )
+    check(
+      !isSamePage('http://localhost:5173/', ''),
+      'an unreadable current URL is not the same page'
     )
 
     section('File context menu actions')

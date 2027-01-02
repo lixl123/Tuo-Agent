@@ -254,14 +254,14 @@ button {
 
 .frame {
   display: grid;
-  grid-template-columns: var(--ds-sidebar-width) minmax(0, 1fr) min(var(--file-pane-width, 280px), 38vw);
+  grid-template-columns: var(--ds-sidebar-width) minmax(0, 1fr) min(var(--file-pane-width, 280px), var(--file-pane-max, 38vw));
   height: 100%;
   background: var(--ds-bg-base);
   transition: grid-template-columns var(--ds-duration) var(--ds-ease);
 }
 
 .frame.sidebar-collapsed {
-  grid-template-columns: 56px minmax(0, 1fr) min(var(--file-pane-width, 280px), 38vw);
+  grid-template-columns: 56px minmax(0, 1fr) min(var(--file-pane-width, 280px), var(--file-pane-max, 38vw));
 }
 
 .frame.file-collapsed {
@@ -408,7 +408,7 @@ button {
 /* The collapsed rail is narrower than the traffic lights, so it grows to
    hold them and its header content moves below them. */
 [data-platform='darwin'] .frame.sidebar-collapsed {
-  grid-template-columns: 78px minmax(0, 1fr) min(var(--file-pane-width, 280px), 38vw);
+  grid-template-columns: 78px minmax(0, 1fr) min(var(--file-pane-width, 280px), var(--file-pane-max, 38vw));
 }
 
 [data-platform='darwin'] .frame.sidebar-collapsed.file-collapsed {
@@ -416,7 +416,7 @@ button {
 }
 
 [data-platform='darwin'][data-fullscreen='true'] .frame.sidebar-collapsed {
-  grid-template-columns: 56px minmax(0, 1fr) min(var(--file-pane-width, 280px), 38vw);
+  grid-template-columns: 56px minmax(0, 1fr) min(var(--file-pane-width, 280px), var(--file-pane-max, 38vw));
 }
 
 [data-platform='darwin'][data-fullscreen='true'] .frame.sidebar-collapsed.file-collapsed {
@@ -2296,6 +2296,20 @@ button {
   min-height: 0;
   overflow-y: auto;
   padding: 6px 4px 12px;
+}
+
+/* The document view fills the pane body: no gutter around it, and the pane
+   itself never scrolls — the document does. */
+.file-pane-body.file-pane-body-document {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.file-pane-body.file-pane-body-document > .doc-view {
+  flex: 1 1 auto;
+  height: auto;
 }
 
 .file-pane-placeholder {

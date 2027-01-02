@@ -25,14 +25,22 @@ src/
   main/workspace.ts      项目、会话、每会话一个 AgentHost、模型配置
   main/project-store.ts  projects.json 持久化（userData，0600）
   main/project-files.ts  文件栏目录读取与路径越界校验
+  main/document-io.ts    项目文本文件读写（UTF-8 校验、BOM/换行保留、原子写、冲突检测）
+  main/external-url.ts   外部链接协议白名单与「同页」比较
   main/agent-host.ts     单个 pi 会话封装：事件归一化、prompt/abort 队列语义
   preload/index.ts       contextBridge 暴露的 window.agent 桥
   renderer/src/App.tsx   应用外壳：侧边栏 + 顶栏 + 概览/对话 + 输入区 + 右侧文件栏
   renderer/src/state.ts  事件 → UI 状态 reducer（会话级 + 工作区级）
+  renderer/src/document-format.ts    应用内打开的扩展名白名单与编辑器语言（纯函数）
+  renderer/src/markdown-renderer.ts  文档视图的 markdown-it 渲染（纯函数）
+  renderer/src/document-autosave.ts  文档自动保存状态机（纯函数）
+  renderer/src/document-paths.ts     文档内相对路径解析（纯函数）
   renderer/src/components/
     Sidebar.tsx          左侧导航（项目分组、会话列表、插件入口）
     ProjectHome.tsx      首页项目概览与空状态入口
-    FilePane.tsx         右侧当前项目文件树（懒加载、刷新、可折叠/拖动）
+    FilePane.tsx         右侧当前项目文件树（懒加载、刷新、可折叠/拖动）与文档视图切换
+    DocumentView.tsx     应用内文档视图（渲染/源码切换、自动保存、冲突提示）
+    CodeEditor.tsx       CodeMirror 6 源码编辑器
     FileContextMenu.tsx  文件行右键菜单（自绘、键盘可操作）
     file-action-runner.ts 文件栏 OS 动作的调用与失败日志（渲染进程侧）
     Composer.tsx         DSH 风格输入卡片（附件行 + 输入行 + 发送按钮 + `/` 与 `@` 建议菜单）
@@ -53,6 +61,7 @@ scripts/smoke-test.mjs   不开 UI 的冒烟测试
 scripts/verify-features.mjs  验证模型切换与图片附件（真实调用 pi）
 scripts/verify-projects.mjs  项目存储 / 多会话路由 / 文件路径校验 / 文件搜索的无头验证
 scripts/verify-composer.mjs  输入框 `/` 技能与 `@` 文件触发逻辑的无头验证
+scripts/verify-document.mjs 文档视图纯函数的无头验证（格式表、markdown 渲染、自动保存、相对路径）
 scripts/verify-ui.mjs    基于 CDP 的真实界面冒烟（先 npm run build）
 ```
 
@@ -68,9 +77,29 @@ scripts/verify-ui.mjs    基于 CDP 的真实界面冒烟（先 npm run build）
   `.git` / `node_modules` 等噪音目录；刷新按钮、折叠与拖动调宽均可用。所有读取走主进程 IPC，
   主进程用 `path.resolve` / `path.relative` / `realpath` 校验路径在项目根目录内，拒绝绝对路径、
   `..` 越界与指向项目外的符号链接。
-- **双击打开文件**：双击文件行直接用系统默认程序打开该文件（与右键菜单里的「用默认程序打开」
-  是同一条 IPC，主进程同样先做路径校验）；文件行是按钮，聚焦后按 Enter 同样可以打开。单击不会
-  触发打开，双击目录只会展开一次而不会来回折叠。
+- **双击打开文件**：双击文件行，常见文本文件在右侧原地打开（见「应用内文档视图」），其余文件
+  仍用系统默认程序打开（与右键菜单里的「用默认程序打开」是同一条 IPC，主进程同样先做路径校验）；
+  文件行是按钮，聚焦后按 Enter 同样可以打开。单击不会触发打开，双击目录只会展开一次而不会来回折叠。
+
+## 应用内文档视图
+
+常见文本文件不用离开应用就能读、能改：双击文件栏里的 `.md` / `.markdown` / `.txt` / `.json` /
+`.yml` / `.yaml` / `.toml`，右侧文件栏原地切换成文档视图；其余文件仍然交给系统默认程序。
+
+- **渲染与源码**：`.md` / `.markdown` 默认渲染成 HTML（标题、列表、表格、代码块），右上角可在
+  「预览 / 编辑」之间切换；其余文档只有源码视图，用 CodeMirror 6 编辑，按扩展名高亮
+  （markdown / JSON / YAML / 纯文本）。
+- **自动保存**：停手 500 毫秒后自动写回磁盘。同一时刻只有一次写入在途，后续改动由写入循环
+  依次带上，不会互相踩。写盘走「同目录临时文件 + rename」的原子替换，并保留原来的权限位、
+  UTF-8 BOM 与换行风格。返回文件列表或切换到别的文件时，未落盘的改动会先写出去。
+- **冲突提示**：写入时带上读文件时的修改时间与字节数；磁盘上被外部改过（比如 agent 刚重写了
+  同一个文件）就拒绝写入，界面给出提示，可以选择「重新加载」或「覆盖写入」。
+- **只读场景**：非 UTF-8 文本以只读方式打开——内容按有损解码显示，只供查看；主进程拒绝写入这类
+  文件，解码出的替换字符永远不会落盘。超过 2 MB 的文件不进编辑器，只提示原因。
+- **图片与链接**：文档里的相对图片按文档所在目录解析，由主进程读成 data URL 加载；文档里的
+  http / https / mailto 链接交给系统浏览器，应用窗口本身不导航。
+- **面板宽度**：文档视图下右侧栏会自动加宽（打开文档时至少 520 px，拖动上限 720 px；文件树
+  的拖动上限是 480 px）；关闭文档后回到打开文档之前的宽度。
 
 ## 设置与模型选择
 
@@ -100,6 +129,9 @@ scripts/verify-ui.mjs    基于 CDP 的真实界面冒烟（先 npm run build）
 - **`@` 项目文件**：在文本开头或空白后输入 `@` 打开，按路径搜索当前项目文件
   （`files:search`，主进程遍历时跳过 `.git` / `node_modules` 等噪音目录与符号链接）。选中后
   插入 `@<相对路径> `，模型可据此用文件工具读取；`@` 前必须是空白或行首，因此邮箱不会误触发。
+
+文档视图里的 `.md` 用 markdown-it 渲染；聊天消息仍然走既有的轻量渲染器（`Markdown.tsx`），
+两者互不影响，不要合并。
 
 ## 视觉设计（对齐 DeepSeek Harness）
 
@@ -132,6 +164,7 @@ npm run package:win  # 打包 Windows 安装包（electron-builder）
 npm run package:mac  # 打包 macOS 安装包（electron-builder，输出 release/*.dmg）
 node scripts/verify-projects.mjs  # 无头验证新逻辑（无需 API Key）
 node scripts/verify-composer.mjs  # 无头验证 `/` 与 `@` 触发逻辑
+node scripts/verify-document.mjs  # 无头验证文档视图的纯函数
 node scripts/verify-ui.mjs        # 界面冒烟（隔离的临时 userData，不触碰真实项目）
 ```
 
@@ -203,6 +236,7 @@ node scripts/sign-mac-app.mjs "/Applications/Tuo Agent.app" --strip-quarantine
 | `npm run verify:features` | 验证模型列表、模型切换、思考等级与图片附件（真实调用 pi） |
 | `node scripts/verify-projects.mjs` | 无头验证项目存储、多会话路由、文件路径校验与文件搜索 |
 | `node scripts/verify-composer.mjs` | 无头验证输入框 `/` 技能与 `@` 文件触发逻辑 |
+| `node scripts/verify-document.mjs` | 无头验证文档视图的格式表、markdown 渲染、自动保存状态机与相对路径解析 |
 | `node scripts/verify-ui.mjs` | 真实界面冒烟（先构建，使用临时 userData） |
 
 ## 下一步可扩展方向

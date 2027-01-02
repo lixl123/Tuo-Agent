@@ -30,14 +30,19 @@ import { StatsPills } from './components/StatsPills.js'
 
 const FILE_PANE_WIDTH_KEY = 'tuo-agent.file-pane-width'
 const FILE_PANE_MIN = 180
-const FILE_PANE_MAX = 480
+/** The widest the pane gets while it shows the file tree. */
+const FILE_PANE_MAX_TREE = 480
+/** The widest the pane gets while it shows a document. */
+const FILE_PANE_MAX_DOCUMENT = 720
+/** A document needs more room than the tree: the pane widens to this. */
+const FILE_PANE_DOCUMENT_MIN = 520
 const FILE_PANE_DEFAULT = 280
 
-function readStoredFileWidth(): number {
+function readStoredFileWidth(max: number = FILE_PANE_MAX_TREE): number {
   const raw = localStorage.getItem(FILE_PANE_WIDTH_KEY)
   const value = raw ? Number(raw) : Number.NaN
   if (!Number.isFinite(value)) return FILE_PANE_DEFAULT
-  return Math.min(FILE_PANE_MAX, Math.max(FILE_PANE_MIN, value))
+  return Math.min(max, Math.max(FILE_PANE_MIN, value))
 }
 
 function errorMessage(error: unknown): string {
@@ -58,7 +63,16 @@ export default function App(): React.JSX.Element {
   const [behavior, setBehavior] = useState<QueueBehavior>('followUp')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [filePaneOpen, setFilePaneOpen] = useState(true)
-  const [fileWidth, setFileWidth] = useState(readStoredFileWidth)
+  const [fileWidth, setFileWidth] = useState(() => readStoredFileWidth(FILE_PANE_MAX_TREE))
+  // The width of the pane as it is right now, readable from the mode effect
+  // without making that effect depend on every drag.
+  const fileWidthRef = useRef(fileWidth)
+  fileWidthRef.current = fileWidth
+  // The width the file tree had when a document was opened, restored when
+  // the document closes. Null while the pane shows the tree.
+  const treeWidthRef = useRef<number | null>(null)
+  /** Whether the file pane shows the file tree or an open document. */
+  const [filePaneMode, setFilePaneMode] = useState<'tree' | 'document'>('tree')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -102,6 +116,29 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     localStorage.setItem(FILE_PANE_WIDTH_KEY, String(fileWidth))
   }, [fileWidth])
+
+  // A document needs more room than the file tree: the pane widens when a
+  // document opens, and gets the width the tree had back when it closes —
+  // clamped to what the tree allows. Capping the document width instead
+  // would turn a 280-pixel tree into a 480-pixel one for good.
+  useEffect(() => {
+    if (filePaneMode === 'document') {
+      // Remembered once: a second document must not overwrite the width
+      // the tree had.
+      if (treeWidthRef.current === null) treeWidthRef.current = fileWidthRef.current
+      setFileWidth((width) =>
+        Math.min(FILE_PANE_MAX_DOCUMENT, Math.max(width, FILE_PANE_DOCUMENT_MIN))
+      )
+    } else if (treeWidthRef.current !== null) {
+      const remembered = treeWidthRef.current
+      treeWidthRef.current = null
+      setFileWidth(Math.min(remembered, FILE_PANE_MAX_TREE))
+    } else {
+      // The pane never showed a document: it only has to respect the tree
+      // limit, which a stored width above it could exceed.
+      setFileWidth((width) => Math.min(width, FILE_PANE_MAX_TREE))
+    }
+  }, [filePaneMode])
 
   const activeProject = useMemo(
     () => state.projects.find((project) => project.id === state.activeProjectId) ?? null,
@@ -220,10 +257,9 @@ export default function App(): React.JSX.Element {
       event.preventDefault()
       const startX = event.clientX
       const startWidth = fileWidth
+      const max = filePaneMode === 'document' ? FILE_PANE_MAX_DOCUMENT : FILE_PANE_MAX_TREE
       const onMove = (move: PointerEvent): void => {
-        setFileWidth(
-          Math.min(FILE_PANE_MAX, Math.max(FILE_PANE_MIN, startWidth + startX - move.clientX))
-        )
+        setFileWidth(Math.min(max, Math.max(FILE_PANE_MIN, startWidth + startX - move.clientX)))
       }
       const onUp = (): void => {
         window.removeEventListener('pointermove', onMove)
@@ -232,7 +268,7 @@ export default function App(): React.JSX.Element {
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
     },
-    [fileWidth]
+    [fileWidth, filePaneMode]
   )
 
   const lastUsage = useMemo(() => {
@@ -259,7 +295,14 @@ export default function App(): React.JSX.Element {
   return (
     <div
       className={`frame ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${filePaneOpen ? '' : 'file-collapsed'}`}
-      style={{ '--file-pane-width': `${fileWidth}px` } as React.CSSProperties}
+      style={
+        {
+          '--file-pane-width': `${fileWidth}px`,
+          // The grid caps the pane at this share of the window: a document
+          // gets more of it than the file tree.
+          '--file-pane-max': filePaneMode === 'document' ? '56vw' : '38vw'
+        } as React.CSSProperties
+      }
     >
       <Sidebar
         collapsed={sidebarCollapsed}
@@ -444,6 +487,7 @@ export default function App(): React.JSX.Element {
         project={activeProject}
         onCollapse={() => setFilePaneOpen(false)}
         onResizeStart={startResize}
+        onModeChange={setFilePaneMode}
       />
     </div>
   )

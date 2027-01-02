@@ -2,18 +2,25 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC,
   type AddCustomModelRequest,
+  type AgentBridge,
   type AgentEventEnvelope,
   type AgentState,
   type AppInfo,
   type AppSnapshot,
   type CopyPathRequest,
   type CustomProvider,
+  type FileImageRequest,
+  type FileImageResult,
   type FileListRequest,
   type FileListResult,
   type FilePathRequest,
   type FilePathResult,
+  type FileReadRequest,
+  type FileReadResult,
   type FileSearchRequest,
   type FileSearchResult,
+  type FileWriteRequest,
+  type FileWriteResult,
   type ImageAttachment,
   type ListProviderModelsRequest,
   type ModelOption,
@@ -27,6 +34,8 @@ import {
   type WorkspaceEvent
 } from '../shared/protocol.js'
 
+// The bridge is pinned to the interface the renderer sees, so a missing or
+// mistyped method fails the build instead of failing at runtime.
 const bridge = {
   // The platform is a constant of the host, so the renderer can read it
   // synchronously and adapt the chrome before the first paint.
@@ -75,6 +84,15 @@ const bridge = {
   },
   copyPath(request: CopyPathRequest): Promise<FilePathResult> {
     return ipcRenderer.invoke(IPC.copyPath, request)
+  },
+  readProjectFile(request: FileReadRequest): Promise<FileReadResult> {
+    return ipcRenderer.invoke(IPC.readProjectFile, request)
+  },
+  writeProjectFile(request: FileWriteRequest): Promise<FileWriteResult> {
+    return ipcRenderer.invoke(IPC.writeProjectFile, request)
+  },
+  readProjectImage(request: FileImageRequest): Promise<FileImageResult> {
+    return ipcRenderer.invoke(IPC.readProjectImage, request)
   },
   prompt(sessionId: string, request: PromptRequest): Promise<void> {
     return ipcRenderer.invoke(IPC.prompt, sessionId, request)
@@ -161,6 +179,6 @@ const bridge = {
     ipcRenderer.on(IPC.workspaceEvent, handler)
     return () => ipcRenderer.removeListener(IPC.workspaceEvent, handler)
   }
-}
+} satisfies AgentBridge
 
 contextBridge.exposeInMainWorld('agent', bridge)
