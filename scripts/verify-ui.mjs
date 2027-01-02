@@ -44,7 +44,15 @@ fs.writeFileSync(path.join(alpha, 'src', 'utils', 'helper.ts'), 'export const he
 // A very long file name: the context menu must not take its width from it.
 const longFileName = `${'long-file-name-'.repeat(16)}payload.ts`
 fs.writeFileSync(path.join(alpha, 'src', longFileName), 'export const long = true\n')
-fs.writeFileSync(path.join(alpha, 'docs', 'guide.md'), '# Guide\n')
+// The document fixtures live in `alpha/docs`: the markdown file points at the
+// image with a relative path, which is resolved against the directory of the
+// document and not against the project root.
+fs.writeFileSync(
+  path.join(alpha, 'docs', 'guide.md'),
+  '# Guide\n\nSee [the manual](https://example.com/manual).\n'
+)
+fs.writeFileSync(path.join(alpha, 'docs', 'notes.txt'), 'plain notes\n')
+fs.writeFileSync(path.join(alpha, 'docs', 'diagram.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
 fs.writeFileSync(path.join(alpha, '.git', 'config'), 'hidden')
 fs.writeFileSync(path.join(alpha, 'node_modules', 'pkg', 'index.js'), 'hidden')
 
@@ -161,6 +169,42 @@ class Cdp {
   async screenshot(targetPath) {
     const result = await this.send('Page.captureScreenshot', { format: 'png' })
     fs.writeFileSync(targetPath, Buffer.from(result.data, 'base64'))
+  }
+
+  /**
+   * A real click with the mouse: one press/release pair at the given point.
+   */
+  async click(x, y) {
+    await this.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x,
+      y,
+      button: 'left',
+      clickCount: 1
+    })
+    await this.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x,
+      y,
+      button: 'left',
+      clickCount: 1
+    })
+  }
+
+  /**
+   * Type a text into the focused element with real key events: one key press
+   * and one key release per character.
+   */
+  async typeText(text) {
+    for (const character of text) {
+      await this.send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        text: character,
+        unmodifiedText: character,
+        key: character
+      })
+      await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key: character })
+    }
   }
 
   /**
@@ -760,13 +804,256 @@ async function main() {
   await cdp.eval(`[...document.querySelectorAll('.strip-button')].find((b) => b.textContent.includes('Files')).click()`)
   await waitFor(() => cdp.eval(`!document.querySelector('.frame').classList.contains('file-collapsed')`), 'file pane reopened')
 
+  console.log('\nDocument view')
+  const guidePath = path.join(alpha, 'docs', 'guide.md')
+  /** The text of the file pane as it stands right now. */
+  const paneWidth = () =>
+    cdp.eval(`document.querySelector('.file-pane')?.getBoundingClientRect().width ?? 0`)
+  /** The point of a file row in the tree, or null when it is not listed. */
+  const fileRowPoint = async (name) =>
+    cdp.eval(`(() => {
+      const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes(${JSON.stringify(name)}))
+      if (!row) return null
+      const rect = row.getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`)
+  /** Expand the folder of the tree when the file is not listed yet. */
+  const ensureListed = async (name) => {
+    if (await fileRowPoint(name)) return
+    const folder = await cdp.eval(`(() => {
+      const row = [...document.querySelectorAll('.file-row-dir')].find((el) => el.textContent.includes('docs'))
+      if (!row || row.classList.contains('open')) return null
+      const rect = row.getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`)
+    if (!folder) return
+    await cdp.doubleClick(folder.x, folder.y)
+    await waitFor(() => fileRowPoint(name), 'the file row is listed')
+  }
+  /** Open a file of the tree with a real double click. */
+  const openDocument = async (name) => {
+    await ensureListed(name)
+    const point = await fileRowPoint(name)
+    if (!point) throw new Error(`the file row ${name} is not listed`)
+    await cdp.doubleClick(point.x, point.y)
+  }
+  /** Click the button of the mode toggle that carries the given label. */
+  const clickMode = async (label) => {
+    await cdp.eval(`(() => {
+      const button = [...document.querySelectorAll('.doc-mode-toggle button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})
+      if (!button) throw new Error(${JSON.stringify(`the mode toggle has no ${label} button`)})
+      button.click()
+    })()`)
+  }
+  /** Put the caret into the editor with a real click on its last line. */
+  const focusEditor = async () => {
+    const point = await cdp.eval(`(() => {
+      const lines = document.querySelectorAll('.cm-content .cm-line')
+      const last = lines[lines.length - 1] ?? document.querySelector('.cm-content')
+      if (!last) return null
+      const rect = last.getBoundingClientRect()
+      return { x: rect.left + 2, y: rect.top + rect.height / 2 }
+    })()`)
+    if (!point) throw new Error('the editor has no line to click')
+    await cdp.click(point.x, point.y)
+    const focused = await cdp.eval(`document.activeElement?.classList.contains('cm-content') ?? false`)
+    if (!focused) await cdp.eval(`document.querySelector('.cm-content')?.focus()`)
+  }
+  /**
+   * Type a marker into the editor and wait until it shows up in the text.
+   * The text is inserted with real key events; the text insertion command is
+   * the fallback for the case where the key events do not reach the editor.
+   */
+  const typeIntoEditor = async (marker) => {
+    const editorText = () => cdp.eval(`document.querySelector('.cm-content')?.textContent ?? ''`)
+    await cdp.typeText(marker)
+    if (!(await editorText()).includes(marker)) {
+      await cdp.send('Input.insertText', { text: marker })
+    }
+    await waitFor(async () => (await editorText()).includes(marker), 'the typed text reaches the editor')
+  }
+  /** The save status of the open document. */
+  const saveStatus = () => cdp.eval(`document.querySelector('.doc-status')?.textContent.trim() ?? ''`)
+  /** Wait until the document has been read: the status is only shown then. */
+  const waitForLoaded = async () => {
+    await waitFor(async () => (await saveStatus()) === 'Saved', 'the document is loaded')
+  }
+
+  const treeWidth = await paneWidth()
+  await openDocument('guide.md')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'document view opened')
+  // The body of the document is rendered once the file has been read.
+  await waitForLoaded()
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-rendered')`), 'the document is rendered')
+  check(true, 'a double click on a markdown file opens the document view')
+
+  const rendered = await cdp.eval(`(() => {
+    const link = document.querySelector('.doc-rendered a')
+    return {
+      heading: document.querySelector('.doc-rendered h1')?.textContent ?? '',
+      href: link?.getAttribute('href') ?? '',
+      toggle: !!document.querySelector('.doc-mode-toggle')
+    }
+  })()`)
+  check(rendered.heading.includes('Guide'), 'the rendered markdown shows the heading')
+  check(rendered.href === 'https://example.com/manual', `the link keeps its href (${rendered.href})`)
+  check(rendered.toggle, 'the document view offers the preview and the source mode')
+
+  // A link opens in the system browser, never in the app window. The browser
+  // is stubbed out so the check does not open a window on the machine.
+  const linkClick = await cdp.eval(`(() => {
+    const opened = []
+    const original = window.open
+    window.open = (url) => {
+      opened.push(url)
+      return null
+    }
+    const before = location.href
+    document
+      .querySelector('.doc-rendered a')
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    const after = location.href
+    window.open = original
+    return { before, after, opened }
+  })()`)
+  check(linkClick.before === linkClick.after, 'a link in the document does not navigate the app window')
+  check(
+    linkClick.opened.some((url) => url.startsWith('https://example.com/manual')),
+    'a link in the document opens in the system browser'
+  )
+
+  await clickMode('Edit')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.cm-editor')`), 'the source editor opens')
+  const source = await cdp.eval(`({
+    host: !!document.querySelector('.code-editor'),
+    text: document.querySelector('.cm-content')?.textContent ?? ''
+  })`)
+  check(source.host, 'the document view mounts the code editor')
+  check(source.text.includes('Guide'), 'the source editor shows the text of the file')
+
+  await focusEditor()
+  await typeIntoEditor('smokeedit')
+  await waitFor(async () => (await saveStatus()) === 'Unsaved changes', 'the document turns dirty')
+  await waitFor(async () => (await saveStatus()) === 'Saved', 'the document is saved again')
+  check(
+    fs.readFileSync(guidePath, 'utf8').includes('smokeedit'),
+    'the edit reaches the file on disk'
+  )
+
+  // The file changes on disk while the editor holds it: the next save must be
+  // refused instead of overwriting the change.
+  fs.writeFileSync(
+    guidePath,
+    '# Guide\n\nSee [the manual](https://example.com/manual).\n\n![diagram](./diagram.png)\n\nThe file changed on disk.\n'
+  )
+  await sleep(80)
+  await typeIntoEditor('conflictmark')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-conflict')`), 'the conflict banner appears')
+  const conflict = await cdp.eval(`({
+    text: document.querySelector('.doc-conflict-text')?.textContent ?? '',
+    buttons: [...document.querySelectorAll('.doc-conflict button')].map((b) => b.textContent.trim())
+  })`)
+  check(/changed on disk/i.test(conflict.text), 'the conflict banner explains what happened')
+  check(conflict.buttons.includes('Reload from disk'), 'the conflict banner offers a reload')
+  check(conflict.buttons.includes('Overwrite'), 'the conflict banner offers an overwrite')
+  check(
+    fs.readFileSync(guidePath, 'utf8').includes('The file changed on disk.'),
+    'the refused save leaves the file on disk alone'
+  )
+
+  // Reload the document from disk, then open it again: the relative image
+  // path is resolved against the directory of the document.
+  await cdp.eval(`(() => {
+    const button = [...document.querySelectorAll('.doc-conflict button')].find((b) => b.textContent.trim() === 'Reload from disk')
+    button.click()
+  })()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-conflict')`), 'the conflict banner is gone')
+  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
+  await openDocument('guide.md')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens again')
+  await waitForLoaded()
+  const imageSrc = await waitFor(async () => {
+    const src = await cdp.eval(`document.querySelector('.doc-rendered img')?.getAttribute('src') ?? ''`)
+    return src.startsWith('data:image/png;base64,') ? src : false
+  }, 'the relative image is inlined')
+  check(imageSrc.startsWith('data:image/png;base64,'), 'a relative image path is inlined as a data URL')
+
+  // An edit that has not been saved yet must survive the way back to the
+  // tree: the document is flushed to disk before it goes away.
+  await clickMode('Edit')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.cm-content')`), 'the source editor is back')
+  await focusEditor()
+  await typeIntoEditor('flushmark')
+  await waitFor(async () => (await saveStatus()) === 'Unsaved changes', 'the document turns dirty again')
+  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes with the pending edit')
+  await openDocument('guide.md')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens after the edit')
+  await waitForLoaded()
+  await clickMode('Edit')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.cm-content')`), 'the source editor is back')
+  const reopened = await cdp.eval(`document.querySelector('.cm-content')?.textContent ?? ''`)
+  check(reopened.includes('flushmark'), 'the pending edit is flushed to disk before the document closes')
+
+  // A plain text document has no preview: it is only edited as source.
+  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
+  await openDocument('notes.txt')
+  await waitForLoaded()
+  await waitFor(() => cdp.eval(`!!document.querySelector('.cm-content')`), 'the text document opens in the editor')
+  const textDocument = await cdp.eval(`({
+    toggle: !!document.querySelector('.doc-mode-toggle'),
+    text: document.querySelector('.cm-content')?.textContent ?? ''
+  })`)
+  check(textDocument.text.includes('plain notes'), 'a text document opens in the editor')
+  check(!textDocument.toggle, 'a text document has no preview mode')
+
+  // The document mode lifts the cap of the file pane, so it can grow past
+  // the 480 pixels the file tree is limited to.
+  const previousWidth = await cdp.eval(`(() => {
+    const frame = document.querySelector('.frame')
+    const previous = frame.style.getPropertyValue('--file-pane-width')
+    frame.style.setProperty('--file-pane-width', '600px')
+    return previous
+  })()`)
+  // The grid animates the width of the pane, so it is measured once the
+  // animation has settled.
+  await sleep(500)
+  await cdp.eval(`document.querySelector('.frame').style.setProperty('--file-pane-width', '600px')`)
+  await sleep(500)
+  const documentPane = await cdp.eval(`(() => {
+    const frame = document.querySelector('.frame')
+    return {
+      width: document.querySelector('.file-pane')?.getBoundingClientRect().width ?? 0,
+      max: getComputedStyle(frame).getPropertyValue('--file-pane-max').trim()
+    }
+  })()`)
+  await cdp.eval(
+    `document.querySelector('.frame').style.setProperty('--file-pane-width', ${JSON.stringify(previousWidth)})`
+  )
+  check(documentPane.max === '56vw', `the document mode lifts the cap of the file pane (${documentPane.max})`)
+  check(
+    documentPane.width > 480,
+    `the file pane grows past the 480 pixels of the file tree (${documentPane.width}px)`
+  )
+  check(treeWidth <= 480, `the file tree keeps the pane at 480 pixels (${treeWidth}px)`)
+
   console.log('\nSecond project and session switching')
   await cdp.eval(`window.agent.addProject(${JSON.stringify(beta)})`)
   await waitFor(
     () => cdp.eval(`document.querySelectorAll('.project-group').length === 2 && document.querySelector('.file-pane-project')?.textContent === 'beta'`),
     'second project active'
   )
-  await waitFor(() => cdp.eval(`[...document.querySelectorAll('.file-name')].some((e) => e.textContent === 'notes.txt')`), 'beta files loaded')
+  // The tree of the other project must be gone before the new one is
+  // checked: `notes.txt` is listed by both projects now.
+  await waitFor(
+    () => cdp.eval(`(() => {
+      const names = [...document.querySelectorAll('.file-name')].map((e) => e.textContent)
+      return names.includes('lib') && !names.includes('README.md')
+    })()`),
+    'beta files loaded'
+  )
   const betaState = await cdp.eval(`({
     fileNames: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
     projectNames: [...document.querySelectorAll('.project-name')].map((e) => e.textContent),
