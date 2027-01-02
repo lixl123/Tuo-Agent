@@ -75,25 +75,36 @@ function themeExtension(dark: boolean): Extension {
         color: 'var(--ds-label-secondary)'
       },
       '.cm-activeLine': { backgroundColor: 'var(--ds-bg-layer-2)' },
-      // The base theme paints the focused selection with a hardcoded colour
-      // through a much more specific selector, so match that specificity
-      // here and win by mount order.
+      // The base theme paints the selection with hardcoded colours through
+      // more specific selectors, so match their specificity and win by mount
+      // order. The focused rule covers the primary selection layer, the
+      // unfocused one keeps the token colour when the editor loses focus.
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+        backgroundColor: 'var(--ds-brand-soft)'
+      },
+      '& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
         backgroundColor: 'var(--ds-brand-soft)'
       },
       '.cm-foldPlaceholder': {
         backgroundColor: 'var(--ds-bg-layer-2)',
-        color: 'var(--ds-label-tertiary)'
+        color: 'var(--ds-label-tertiary)',
+        borderColor: 'var(--ds-border-l2)'
       },
       '.cm-tooltip': {
         backgroundColor: 'var(--ds-bg-layer-2)',
-        color: 'var(--ds-label-primary)'
+        color: 'var(--ds-label-primary)',
+        borderColor: 'var(--ds-border-l2)',
+        borderStyle: 'solid',
+        borderWidth: '1px'
       },
+      // The search match needs its own colour, otherwise it is hard to tell
+      // apart from the selection. The ink keeps the text readable on amber.
       '.cm-searchMatch': {
-        backgroundColor: 'var(--ds-brand-soft)'
+        backgroundColor: 'var(--ds-amber-500)',
+        color: 'var(--ds-neutral-900)'
       },
       '.cm-specialChar': {
-        color: 'var(--ds-label-tertiary)'
+        color: 'var(--ds-danger-fg)'
       },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ds-label-primary)' },
       '.cm-placeholder': { color: 'var(--ds-label-caption)' },
