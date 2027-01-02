@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FileErrorCode, FileNode, Project } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
 import { runFileAction } from '../file-action-runner.js'
+import { isDocumentExtension } from '../document-format.js'
+import { DocumentView } from './DocumentView.js'
 import { FileContextMenu } from './FileContextMenu.js'
 import { FileTypeIcon } from './FileTypeIcon.js'
 
@@ -14,10 +16,34 @@ interface DirState {
   error?: FileErrorCode
 }
 
+/** What the pane shows in place of the file tree. */
+export type FilePaneMode = 'tree' | 'document'
+
+/** A document opened in the pane, tied to the project it came from. */
+interface OpenDocument {
+  projectId: string
+  path: string
+}
+
 export interface FilePaneProps {
   project: Project | null
   onCollapse: () => void
   onResizeStart: (event: React.PointerEvent<HTMLDivElement>) => void
+  /** Called when the pane switches between the file tree and a document. */
+  onModeChange?: (mode: FilePaneMode) => void
+}
+
+/**
+ * The file name and the extension of a project-relative path. The extension
+ * is lowercased and carries no dot, like the one the file listing reports.
+ */
+function splitDocumentPath(path: string): { name: string; extension: string } {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return {
+    name,
+    extension: dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+  }
 }
 
 function formatSize(bytes: number): string {
@@ -59,7 +85,7 @@ function FolderIcon(): React.JSX.Element {
  * validates every path against the project root.
  */
 export function FilePane(props: FilePaneProps): React.JSX.Element {
-  const { project, onCollapse, onResizeStart } = props
+  const { project, onCollapse, onResizeStart, onModeChange } = props
   const t = useNamespace(fileStrings)
   const projectId = project?.id ?? null
 
@@ -69,7 +95,19 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
   const [menu, setMenu] = useState<{ projectId: string; node: FileNode; x: number; y: number } | null>(
     null
   )
+  const [openDocument, setOpenDocument] = useState<OpenDocument | null>(null)
   const generationRef = useRef(0)
+
+  // A document belongs to the project it was opened from: a document of the
+  // previous project is never shown in the new one.
+  const activeDocument = useMemo(
+    () => (openDocument && openDocument.projectId === projectId ? openDocument : null),
+    [openDocument, projectId]
+  )
+  const documentInfo = useMemo(
+    () => (activeDocument ? splitDocumentPath(activeDocument.path) : null),
+    [activeDocument]
+  )
 
   const loadRoot = useCallback(async () => {
     const generation = ++generationRef.current
@@ -135,6 +173,13 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
     setMenu(null)
   }, [projectId])
 
+  // A document belongs to the project it was opened from: a project switch
+  // closes it and puts the pane back into the file tree.
+  useEffect(() => {
+    setOpenDocument(null)
+    onModeChange?.('tree')
+  }, [projectId, onModeChange])
+
   const refresh = useCallback(() => {
     if (!projectId) return
     const generation = ++generationRef.current
@@ -189,17 +234,36 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
   )
 
   /**
-   * Open a row with the OS default application: a file with the program it is
-   * associated with. The main process validates the path before the shell
-   * sees it.
+   * Open a row. A text document opens in the pane itself; every other file
+   * is handed to the OS default application: the program it is associated
+   * with. The main process validates the path before the shell sees it.
    */
   const openNode = useCallback(
     (node: FileNode): void => {
       if (!projectId) return
+      if (isDocumentExtension(node.extension ?? '')) {
+        setOpenDocument({ projectId, path: node.path })
+        onModeChange?.('document')
+        return
+      }
       runFileAction(window.agent.openWithDefault({ projectId, path: node.path }))
     },
-    [projectId]
+    [projectId, onModeChange]
   )
+
+  /** Leave the document and show the file tree again. */
+  const closeDocument = useCallback((): void => {
+    setOpenDocument(null)
+    onModeChange?.('tree')
+  }, [onModeChange])
+
+  /** Hand the open document to the OS default application. */
+  const openDocumentWithDefault = useCallback((): void => {
+    if (!activeDocument) return
+    runFileAction(
+      window.agent.openWithDefault({ projectId: activeDocument.projectId, path: activeDocument.path })
+    )
+  }, [activeDocument])
 
   const renderEntries = (entries: FileNode[], depth: number): React.ReactNode =>
     entries.map((node) => {
@@ -299,7 +363,11 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
             openNode(node)
           }}
           onContextMenu={(event) => openMenu(node, event)}
-          title={`${node.name} · ${t('hint.openDefault')}`}
+          title={
+            isDocumentExtension(node.extension ?? '')
+              ? node.name
+              : `${node.name} · ${t('hint.openDefault')}`
+          }
         >
           <span className="file-chevron-spacer" />
           <FileTypeIcon extension={node.extension} />
@@ -373,8 +441,17 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
         </div>
       </header>
 
-      <div className="file-pane-body">
-        {!project ? (
+      <div className={`file-pane-body${activeDocument ? ' file-pane-body-document' : ''}`}>
+        {activeDocument && documentInfo ? (
+          <DocumentView
+            projectId={activeDocument.projectId}
+            path={activeDocument.path}
+            name={documentInfo.name}
+            extension={documentInfo.extension}
+            onBack={closeDocument}
+            onOpenDefault={openDocumentWithDefault}
+          />
+        ) : !project ? (
           <div className="file-pane-placeholder">{t('noProject')}</div>
         ) : root.status === 'loading' && root.entries.length === 0 ? (
           <div className="file-pane-placeholder">{t('loading')}</div>
