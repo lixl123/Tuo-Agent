@@ -89,6 +89,30 @@ function buildModules(outDir) {
   ]
   execFileSync(process.execPath, args, { stdio: 'pipe' })
   fs.writeFileSync(path.join(outDir, 'package.json'), '{"type":"module"}\n')
+  writeElectronStub(outDir)
+}
+
+/**
+ * The compiled main-process modules import `electron` (the proxy aware HTTP
+ * transport), which cannot be resolved from a directory outside the
+ * repository. A stub with the members that are used keeps the harness
+ * headless: the app is never ready, so a request falls back to Node's fetch.
+ */
+function writeElectronStub(outDir) {
+  const stubDir = path.join(outDir, 'node_modules', 'electron')
+  fs.mkdirSync(stubDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(stubDir, 'package.json'),
+    JSON.stringify({ name: 'electron', version: '0.0.0', type: 'module', main: 'index.js' })
+  )
+  fs.writeFileSync(
+    path.join(stubDir, 'index.js'),
+    [
+      'export const app = { isReady: () => false }',
+      "export const net = { fetch: async () => { throw new Error('electron.net is unavailable in the headless harness') } }",
+      ''
+    ].join('\n')
+  )
 }
 
 class FakeHost {
