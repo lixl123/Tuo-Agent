@@ -36,6 +36,12 @@ export function I18nProvider({ children }: { children: React.ReactNode }): React
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'
   }, [locale])
 
+  // The native application menu is built by the main process, which cannot
+  // read the locale stored here — so it gets told which language to use.
+  useEffect(() => {
+    void window.agent.setLocale(locale)
+  }, [locale])
+
   const setLocale = useCallback((next: Locale) => {
     localStorage.setItem(STORAGE_KEY, next)
     setLocaleState(next)

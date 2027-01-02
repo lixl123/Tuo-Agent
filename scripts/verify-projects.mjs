@@ -67,6 +67,7 @@ function buildModules(outDir) {
     path.join(repoRoot, 'src/main/file-actions.ts'),
     path.join(repoRoot, 'src/main/document-io.ts'),
     path.join(repoRoot, 'src/main/external-url.ts'),
+    path.join(repoRoot, 'src/main/menu.ts'),
     '--outDir',
     outDir,
     '--rootDir',
@@ -238,7 +239,9 @@ async function main() {
     const externalUrlModule = await import(
       pathToFileURL(path.join(outDir, 'main/external-url.js')).href
     )
+    const menuModule = await import(pathToFileURL(path.join(outDir, 'main/menu.js')).href)
     const { isExternalUrl, isSamePage } = externalUrlModule
+    const { buildMenuTemplate, localeFromOs, menuLocale } = menuModule
     const { ProjectStore, sanitizeWorkspace } = storeModule
     const { WorkspaceService } = workspaceModule
     const { showInFolder, openWithDefault, copyPath } = fileActionsModule
@@ -1225,6 +1228,98 @@ async function main() {
         copyOutside.error === 'outside' &&
         actionCalls.writeText.length === 0,
       'copying a path outside the project writes nothing to the clipboard'
+    )
+
+    section('Application menu')
+
+    const menuOptions = { appName: 'Tuo Agent', isMac: true, onOpenRepository: () => {} }
+    const zhMenu = buildMenuTemplate('zh', menuOptions)
+    const enMenu = buildMenuTemplate('en', menuOptions)
+
+    check(localeFromOs('zh-CN') === 'zh', 'a Chinese OS locale maps to the Chinese menu')
+    check(localeFromOs('zh-Hans-CN') === 'zh', 'a Chinese script variant maps to the Chinese menu')
+    check(localeFromOs('en-US') === 'en', 'an English OS locale maps to the English menu')
+    check(localeFromOs('de-DE') === 'en', 'an unsupported OS locale falls back to English')
+    check(menuLocale('zh') === 'zh' && menuLocale('fr') === 'en', 'an unknown locale falls back to English')
+
+    const zhView = zhMenu.find((menu) => menu.label === '视图')
+    const zhViewLabels = (zhView?.submenu ?? []).filter((item) => item.label).map((item) => item.label)
+    check(
+      zhViewLabels.includes('重新加载') &&
+        zhViewLabels.includes('强制重新加载') &&
+        zhViewLabels.includes('开发者工具') &&
+        zhViewLabels.includes('实际大小') &&
+        zhViewLabels.includes('放大') &&
+        zhViewLabels.includes('缩小'),
+      'the Chinese view menu is translated'
+    )
+    const enView = enMenu.find((menu) => menu.label === 'View')
+    const enViewLabels = (enView?.submenu ?? []).filter((item) => item.label).map((item) => item.label)
+    const compiledMenu = fs.readFileSync(path.join(outDir, 'main/menu.js'), 'utf8')
+    check(
+      enViewLabels.includes('Reload') &&
+        enViewLabels.includes('Force Reload') &&
+        enViewLabels.includes('Toggle Developer Tools'),
+      'the English view menu is translated'
+    )
+    check(
+      zhMenu.slice(1).every((menu) => ['文件', '编辑', '视图', '窗口', '帮助'].includes(menu.label)),
+      'every Chinese menu title is translated'
+    )
+    check(
+      (zhView?.submenu ?? []).filter((item) => item.role === 'togglefullscreen').length === 0,
+      'the view menu leaves the full screen entry to macOS, which adds its own'
+    )
+    const windowsView = buildMenuTemplate('zh', { ...menuOptions, isMac: false }).find(
+      (menu) => menu.label === '视图'
+    )
+    check(
+      (windowsView?.submenu ?? []).filter((item) => item.role === 'togglefullscreen').length === 1,
+      'the other platforms get their own full screen entry'
+    )
+
+    // The role items keep their behaviour but carry a label, so the menu
+    // reads in the interface's language and not in the system's.
+    const zhEdit = zhMenu.find((menu) => menu.label === '编辑')
+    const zhEditLabels = (zhEdit?.submenu ?? []).filter((item) => item.label).map((item) => item.label)
+    check(
+      zhEditLabels.includes('撤销') &&
+        zhEditLabels.includes('拷贝') &&
+        zhEditLabels.includes('粘贴') &&
+        zhEditLabels.includes('全选') &&
+        (zhEdit?.submenu ?? []).some((item) => item.role === 'copy'),
+      'the edit menu is translated and keeps its roles'
+    )
+    const zhAppMenu = zhMenu[0]
+    const zhAppLabels = (zhAppMenu?.submenu ?? []).filter((item) => item.label).map((item) => item.label)
+    check(
+      zhAppLabels.includes('关于 Tuo Agent') &&
+        zhAppLabels.includes('服务') &&
+        zhAppLabels.includes('隐藏 Tuo Agent') &&
+        zhAppLabels.includes('退出 Tuo Agent') &&
+        (zhAppMenu?.submenu ?? []).some((item) => item.role === 'quit'),
+      'the application menu is translated and keeps its roles'
+    )
+    const zhWindow = zhMenu.find((menu) => menu.label === '窗口')
+    const zhWindowLabels = (zhWindow?.submenu ?? []).filter((item) => item.label).map((item) => item.label)
+    check(
+      zhWindowLabels.includes('最小化') &&
+        zhWindowLabels.includes('缩放') &&
+        zhWindowLabels.includes('前置全部窗口'),
+      'the window menu is translated and keeps its roles'
+    )
+    const enEdit = enMenu.find((menu) => menu.label === 'Edit')
+    const enEditLabels = (enEdit?.submenu ?? []).filter((item) => item.label).map((item) => item.label)
+    check(
+      enEditLabels.includes('Undo') && enEditLabels.includes('Copy') && enEditLabels.includes('Select All'),
+      'the English edit menu is translated as well'
+    )
+
+    const windowsMenu = buildMenuTemplate('zh', { ...menuOptions, isMac: false })
+    check(
+      !windowsMenu.some((menu) => menu.label === '窗口') &&
+        windowsMenu.some((menu) => menu.label === '文件'),
+      'the window menu is macOS only'
     )
 
     await service2.dispose()

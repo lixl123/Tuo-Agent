@@ -562,6 +562,7 @@ export const IPC = {
   installUpdate: 'settings:install-update',
   providerUsage: 'settings:provider-usage',
   windowState: 'window:state',
+  setLocale: 'ui:locale',
   event: 'agent:event',
   workspaceEvent: 'workspace:event',
   updateEvent: 'settings:update-event'
@@ -639,6 +640,9 @@ export interface AgentBridge {
   getWindowState(): Promise<WindowState>
   /** Notified whenever the main window enters or leaves fullscreen. */
   onWindowState(listener: (state: WindowState) => void): () => void
+  /** Tell the main process which locale the interface uses, so the native
+   *  application menu can be rebuilt in the same language. */
+  setLocale(locale: string): Promise<void>
   onEvent(listener: (event: AgentEventEnvelope) => void): () => void
   onWorkspaceEvent(listener: (event: WorkspaceEvent) => void): () => void
 }
