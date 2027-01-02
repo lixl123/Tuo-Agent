@@ -47,11 +47,22 @@ fs.writeFileSync(path.join(alpha, 'src', longFileName), 'export const long = tru
 // The document fixtures live in `alpha/docs`: the markdown file points at the
 // image with a relative path, which is resolved against the directory of the
 // document and not against the project root.
+// The second link is relative: it has nothing to open, so a click on it
+// must say so instead of passing in silence.
 fs.writeFileSync(
   path.join(alpha, 'docs', 'guide.md'),
-  '# Guide\n\nSee [the manual](https://example.com/manual).\n'
+  '# Guide\n\nSee [the manual](https://example.com/manual) and [the notes](./notes.txt).\n'
 )
 fs.writeFileSync(path.join(alpha, 'docs', 'notes.txt'), 'plain notes\n')
+// A file that is not valid UTF-8: 0xe9 in front of a line break is an
+// unfinished sequence. It opens read-only, with a lossy decoding.
+fs.writeFileSync(
+  path.join(alpha, 'docs', 'latin.txt'),
+  Buffer.from([0x6c, 0x61, 0x74, 0x69, 0x6e, 0xe9, 0x0a])
+)
+// A document that is deleted while it is being edited: every write fails,
+// so going back has to offer a way out.
+fs.writeFileSync(path.join(alpha, 'docs', 'scratch.txt'), 'scratch\n')
 // The fixture image and its data URL: the check compares the whole payload
 // and not just the prefix.
 const diagramBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])
@@ -280,6 +291,12 @@ async function main() {
   await cdp.connect()
   await cdp.send('Runtime.enable')
   await cdp.send('Page.enable')
+  // The window does not always come up focused: another application may own
+  // the focus of the machine. The renderer only reacts to focus while the
+  // window has it — the composer menus stay closed otherwise — so the page
+  // is brought to the front before anything is driven.
+  await cdp.send('Page.bringToFront')
+  await cdp.eval(`window.focus()`)
 
   await waitFor(() => cdp.eval(`document.readyState === 'complete' && !!document.querySelector('.frame')`), 'app ready')
   await waitFor(() => cdp.eval(`!!document.querySelector('.home-empty')`), 'empty home')
@@ -378,7 +395,6 @@ async function main() {
 
   await cdp.eval(pressComposerKey('Escape'))
   await waitFor(() => cdp.eval(`!document.querySelector('.composer-menu')`), 'Escape closes the skill menu')
-  check(true, 'Escape dismisses the suggestion menu')
 
   await cdp.eval(setComposerValue('/demox'))
   await sleep(60)
@@ -934,6 +950,8 @@ async function main() {
     Math.abs(treePane.width - treePane.allowed) <= 1,
     `the file tree caps the pane at its share of the window (${treePane.width.toFixed(0)}px)`
   )
+  // The width the file tree has before the first document is opened.
+  const treeWidthBefore = await appPaneWidth()
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'document view opened')
   // The body of the document is rendered once the file has been read.
@@ -976,6 +994,19 @@ async function main() {
   check(
     linkClick.opened.some((url) => url.startsWith('https://example.com/manual')),
     'a link in the document opens in the system browser'
+  )
+
+  // A relative link has nothing to open. The click must not pass in silence.
+  await cdp.eval(`(() => {
+    const link = [...document.querySelectorAll('.doc-rendered a')].find((a) => a.getAttribute('href') === './notes.txt')
+    if (!link) throw new Error('the document has no relative link')
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-notice')`), 'a relative link says it cannot be opened')
+  const deadLinkNotice = await cdp.eval(`document.querySelector('.doc-notice')?.textContent ?? ''`)
+  check(
+    /cannot be opened/i.test(deadLinkNotice),
+    `a relative link is refused with a notice (${deadLinkNotice})`
   )
 
   await clickMode('Edit')
@@ -1026,10 +1057,13 @@ async function main() {
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-conflict')`), 'the conflict banner is gone')
   await cdp.eval(`document.querySelector('.doc-back').click()`)
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
-  // The file tree takes the width of the document back down: the app caps
-  // the pane at 480 pixels while it shows the tree.
+  // The file tree gets the width it had before the document was opened:
+  // the document only borrowed the pane.
   const treeAppWidth = await appPaneWidth()
-  check(treeAppWidth === 480, `the file tree caps the pane at 480 pixels (${treeAppWidth}px)`)
+  check(
+    treeAppWidth === treeWidthBefore,
+    `the file tree gets its width back when the document closes (${treeAppWidth}px, was ${treeWidthBefore}px)`
+  )
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens again')
   await waitForLoaded()
@@ -1097,6 +1131,52 @@ async function main() {
     `the document pane takes the width it asks for (${documentPane.width.toFixed(0)}px)`
   )
   check(documentPane.max === '56vw', `the document mode lifts the cap of the file pane (${documentPane.max})`)
+
+  // A file that is not valid UTF-8 opens read-only: the text is on screen,
+  // and it cannot be edited.
+  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the text document closes')
+  await openDocument('latin.txt')
+  await waitFor(
+    () => cdp.eval(`!!document.querySelector('.doc-notice') && !!document.querySelector('.cm-content')`),
+    'the non-UTF-8 document opens'
+  )
+  const readOnly = await cdp.eval(`({
+    notice: document.querySelector('.doc-notice')?.textContent ?? '',
+    text: document.querySelector('.cm-content')?.textContent ?? '',
+    editable: document.querySelector('.cm-content')?.getAttribute('contenteditable') ?? null
+  })`)
+  check(/not UTF-8/i.test(readOnly.notice), 'a non-UTF-8 file says it cannot be edited')
+  check(readOnly.text.includes('latin'), 'a non-UTF-8 file shows its text')
+  check(readOnly.editable === 'false', 'a non-UTF-8 file is shown read-only')
+
+  // The file is deleted while it is being edited: every write fails, so
+  // going back has to offer a way out instead of doing nothing.
+  const scratchPath = path.join(alpha, 'docs', 'scratch.txt')
+  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the read-only document closes')
+  await openDocument('scratch.txt')
+  await waitForLoaded()
+  await focusEditor()
+  await typeIntoEditor('lostedit')
+  fs.rmSync(scratchPath)
+  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-notice-error')`), 'going back says the file could not be saved')
+  const closeFailed = await cdp.eval(`({
+    text: document.querySelector('.doc-notice-error .doc-notice-text')?.textContent ?? '',
+    buttons: [...document.querySelectorAll('.doc-notice-error button')].map((b) => b.textContent.trim())
+  })`)
+  check(/could not be saved/i.test(closeFailed.text), 'the document stays open and says why')
+  check(
+    closeFailed.buttons.includes('Discard changes and close'),
+    'the document offers to discard the changes and close'
+  )
+  await cdp.eval(`(() => {
+    const button = [...document.querySelectorAll('.doc-notice-error button')].find((b) => b.textContent.trim() === 'Discard changes and close')
+    button.click()
+  })()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'discarding the changes closes the document')
+  check(!fs.existsSync(scratchPath), 'the discarded edit is not written to the disk')
 
   console.log('\nSecond project and session switching')
   await cdp.eval(`window.agent.addProject(${JSON.stringify(beta)})`)

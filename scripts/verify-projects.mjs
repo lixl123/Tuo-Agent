@@ -725,7 +725,10 @@ async function main() {
     check(readBom.bom === true && readBom.text === '# BOM\n', 'a BOM file reports the BOM and strips it from the text')
 
     const readBinary = await service2.readProjectDocument(docProjectId, 'binary.md')
-    check(readBinary.notUtf8 === true && readBinary.text === undefined, 'a non-UTF-8 file is reported, not decoded')
+    check(
+      readBinary.notUtf8 === true && typeof readBinary.text === 'string',
+      'a non-UTF-8 file is reported and decoded for display only'
+    )
 
     const readHuge = await service2.readProjectDocument(docProjectId, 'huge.md')
     check(readHuge.tooLarge === true && readHuge.text === undefined, 'a file over 2 MB is refused')
