@@ -52,7 +52,11 @@ fs.writeFileSync(
   '# Guide\n\nSee [the manual](https://example.com/manual).\n'
 )
 fs.writeFileSync(path.join(alpha, 'docs', 'notes.txt'), 'plain notes\n')
-fs.writeFileSync(path.join(alpha, 'docs', 'diagram.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+// The fixture image and its data URL: the check compares the whole payload
+// and not just the prefix.
+const diagramBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+const diagramDataUrl = diagramBytes.toString('base64')
+fs.writeFileSync(path.join(alpha, 'docs', 'diagram.png'), diagramBytes)
 fs.writeFileSync(path.join(alpha, '.git', 'config'), 'hidden')
 fs.writeFileSync(path.join(alpha, 'node_modules', 'pkg', 'index.js'), 'hidden')
 
@@ -806,9 +810,49 @@ async function main() {
 
   console.log('\nDocument view')
   const guidePath = path.join(alpha, 'docs', 'guide.md')
-  /** The text of the file pane as it stands right now. */
-  const paneWidth = () =>
-    cdp.eval(`document.querySelector('.file-pane')?.getBoundingClientRect().width ?? 0`)
+  /** The width the app gives the file pane, in pixels. */
+  const appPaneWidth = () =>
+    cdp.eval(
+      `parseFloat(document.querySelector('.frame').style.getPropertyValue('--file-pane-width'))`
+    )
+  /**
+   * Ask the file pane for a width and measure what it really gets. The grid
+   * animates the width and React writes the variable again, so the request is
+   * repeated until the pane settles at the width the mode allows.
+   */
+  const measurePane = async (requested) => {
+    const previous = await cdp.eval(`(() => {
+      const frame = document.querySelector('.frame')
+      const previous = frame.style.getPropertyValue('--file-pane-width')
+      frame.style.setProperty('--file-pane-width', ${JSON.stringify(requested)})
+      return previous
+    })()`)
+    let metrics = { width: 0, max: '', viewport: 0, allowed: 0 }
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await cdp.eval(
+        `document.querySelector('.frame').style.setProperty('--file-pane-width', ${JSON.stringify(requested)})`
+      )
+      await sleep(150)
+      metrics = await cdp.eval(`(() => {
+        const frame = document.querySelector('.frame')
+        return {
+          width: document.querySelector('.file-pane')?.getBoundingClientRect().width ?? 0,
+          max: getComputedStyle(frame).getPropertyValue('--file-pane-max').trim(),
+          viewport: window.innerWidth
+        }
+      })()`)
+      // The pane may only grow as far as the mode allows.
+      metrics.allowed = Math.min(
+        parseFloat(requested),
+        (parseFloat(metrics.max) / 100) * metrics.viewport
+      )
+      if (Math.abs(metrics.width - metrics.allowed) <= 1) break
+    }
+    await cdp.eval(
+      `document.querySelector('.frame').style.setProperty('--file-pane-width', ${JSON.stringify(previous)})`
+    )
+    return metrics
+  }
   /** The point of a file row in the tree, or null when it is not listed. */
   const fileRowPoint = async (name) =>
     cdp.eval(`(() => {
@@ -857,7 +901,10 @@ async function main() {
     if (!point) throw new Error('the editor has no line to click')
     await cdp.click(point.x, point.y)
     const focused = await cdp.eval(`document.activeElement?.classList.contains('cm-content') ?? false`)
-    if (!focused) await cdp.eval(`document.querySelector('.cm-content')?.focus()`)
+    if (!focused) {
+      console.log('  note: the click did not focus the editor, focusing it directly')
+      await cdp.eval(`document.querySelector('.cm-content')?.focus()`)
+    }
   }
   /**
    * Type a marker into the editor and wait until it shows up in the text.
@@ -868,6 +915,7 @@ async function main() {
     const editorText = () => cdp.eval(`document.querySelector('.cm-content')?.textContent ?? ''`)
     await cdp.typeText(marker)
     if (!(await editorText()).includes(marker)) {
+      console.log('  note: the key events did not reach the editor, inserting the text directly')
       await cdp.send('Input.insertText', { text: marker })
     }
     await waitFor(async () => (await editorText()).includes(marker), 'the typed text reaches the editor')
@@ -879,13 +927,18 @@ async function main() {
     await waitFor(async () => (await saveStatus()) === 'Saved', 'the document is loaded')
   }
 
-  const treeWidth = await paneWidth()
+  // The file tree does not give the pane the width it asks for: the grid
+  // caps it at the share of the window the tree gets.
+  const treePane = await measurePane('4000px')
+  check(
+    Math.abs(treePane.width - treePane.allowed) <= 1,
+    `the file tree caps the pane at its share of the window (${treePane.width.toFixed(0)}px)`
+  )
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'document view opened')
   // The body of the document is rendered once the file has been read.
   await waitForLoaded()
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-rendered')`), 'the document is rendered')
-  check(true, 'a double click on a markdown file opens the document view')
 
   const rendered = await cdp.eval(`(() => {
     const link = document.querySelector('.doc-rendered a')
@@ -899,8 +952,11 @@ async function main() {
   check(rendered.href === 'https://example.com/manual', `the link keeps its href (${rendered.href})`)
   check(rendered.toggle, 'the document view offers the preview and the source mode')
 
-  // A link opens in the system browser, never in the app window. The browser
-  // is stubbed out so the check does not open a window on the machine.
+  // A link must open in the system browser, never in the app window. The
+  // check proves that the renderer hands the URL to `window.open` and that
+  // the app window does not navigate. The main process that turns the URL
+  // into a system browser window is not covered here: the browser is stubbed
+  // out so the check does not open a window on the machine.
   const linkClick = await cdp.eval(`(() => {
     const opened = []
     const original = window.open
@@ -970,6 +1026,10 @@ async function main() {
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-conflict')`), 'the conflict banner is gone')
   await cdp.eval(`document.querySelector('.doc-back').click()`)
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
+  // The file tree takes the width of the document back down: the app caps
+  // the pane at 480 pixels while it shows the tree.
+  const treeAppWidth = await appPaneWidth()
+  check(treeAppWidth === 480, `the file tree caps the pane at 480 pixels (${treeAppWidth}px)`)
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens again')
   await waitForLoaded()
@@ -977,7 +1037,12 @@ async function main() {
     const src = await cdp.eval(`document.querySelector('.doc-rendered img')?.getAttribute('src') ?? ''`)
     return src.startsWith('data:image/png;base64,') ? src : false
   }, 'the relative image is inlined')
-  check(imageSrc.startsWith('data:image/png;base64,'), 'a relative image path is inlined as a data URL')
+  // The whole payload is checked: the four bytes of the fixture image, not
+  // just the prefix of the data URL.
+  check(
+    imageSrc === `data:image/png;base64,${diagramDataUrl}`,
+    `a relative image path is inlined as a data URL (${imageSrc})`
+  )
 
   // An edit that has not been saved yet must survive the way back to the
   // tree: the document is flushed to disk before it goes away.
@@ -986,6 +1051,12 @@ async function main() {
   await focusEditor()
   await typeIntoEditor('flushmark')
   await waitFor(async () => (await saveStatus()) === 'Unsaved changes', 'the document turns dirty again')
+  // The edit must still be unsaved when the document is closed: the flush on
+  // unmount is the path under test, not the automatic save.
+  check(
+    (await saveStatus()) === 'Unsaved changes',
+    'the edit is still unsaved when the document is closed'
+  )
   await cdp.eval(`document.querySelector('.doc-back').click()`)
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes with the pending edit')
   await openDocument('guide.md')
@@ -995,6 +1066,10 @@ async function main() {
   await waitFor(() => cdp.eval(`!!document.querySelector('.cm-content')`), 'the source editor is back')
   const reopened = await cdp.eval(`document.querySelector('.cm-content')?.textContent ?? ''`)
   check(reopened.includes('flushmark'), 'the pending edit is flushed to disk before the document closes')
+  check(
+    fs.readFileSync(guidePath, 'utf8').includes('flushmark'),
+    'the pending edit reaches the file on disk'
+  )
 
   // A plain text document has no preview: it is only edited as source.
   await cdp.eval(`document.querySelector('.doc-back').click()`)
@@ -1011,33 +1086,17 @@ async function main() {
 
   // The document mode lifts the cap of the file pane, so it can grow past
   // the 480 pixels the file tree is limited to.
-  const previousWidth = await cdp.eval(`(() => {
-    const frame = document.querySelector('.frame')
-    const previous = frame.style.getPropertyValue('--file-pane-width')
-    frame.style.setProperty('--file-pane-width', '600px')
-    return previous
-  })()`)
-  // The grid animates the width of the pane, so it is measured once the
-  // animation has settled.
-  await sleep(500)
-  await cdp.eval(`document.querySelector('.frame').style.setProperty('--file-pane-width', '600px')`)
-  await sleep(500)
-  const documentPane = await cdp.eval(`(() => {
-    const frame = document.querySelector('.frame')
-    return {
-      width: document.querySelector('.file-pane')?.getBoundingClientRect().width ?? 0,
-      max: getComputedStyle(frame).getPropertyValue('--file-pane-max').trim()
-    }
-  })()`)
-  await cdp.eval(
-    `document.querySelector('.frame').style.setProperty('--file-pane-width', ${JSON.stringify(previousWidth)})`
+  const documentAppWidth = await appPaneWidth()
+  check(
+    documentAppWidth > 480,
+    `the document mode widens the pane past the 480 pixels of the file tree (${documentAppWidth}px)`
+  )
+  const documentPane = await measurePane('600px')
+  check(
+    Math.abs(documentPane.width - documentPane.allowed) <= 1,
+    `the document pane takes the width it asks for (${documentPane.width.toFixed(0)}px)`
   )
   check(documentPane.max === '56vw', `the document mode lifts the cap of the file pane (${documentPane.max})`)
-  check(
-    documentPane.width > 480,
-    `the file pane grows past the 480 pixels of the file tree (${documentPane.width}px)`
-  )
-  check(treeWidth <= 480, `the file tree keeps the pane at 480 pixels (${treeWidth}px)`)
 
   console.log('\nSecond project and session switching')
   await cdp.eval(`window.agent.addProject(${JSON.stringify(beta)})`)
