@@ -441,6 +441,81 @@ export interface CopyPathRequest extends FilePathRequest {
   form: 'absolute' | 'relative'
 }
 
+/** Read one text file inside a project. */
+export interface FileReadRequest {
+  projectId: string
+  /** Path relative to the project root, using `/` separators. */
+  path: string
+}
+
+/** The content of a project text file and the metadata the editor needs. */
+export interface FileReadResult {
+  /** True when the file could be read. */
+  ok: boolean
+  /** The decoded file content, without a UTF-8 BOM. */
+  text?: string
+  /** Size on disk, in bytes. */
+  size?: number
+  /** Last modification time as an ISO string; used to detect outside changes. */
+  modifiedAt?: string
+  /** The file starts with a UTF-8 BOM. */
+  bom?: boolean
+  /** The dominant line ending of the file, kept when writing back. */
+  eol?: '\n' | '\r\n'
+  /** The file is larger than the editor can open. */
+  tooLarge?: boolean
+  /** The file is not valid UTF-8, so it can only be opened read-only. */
+  notUtf8?: boolean
+  /** Present when the file could not be read. */
+  error?: FileErrorCode
+}
+
+/** Write one text file inside a project. */
+export interface FileWriteRequest {
+  projectId: string
+  /** Path relative to the project root, using `/` separators. */
+  path: string
+  /** The new file content, without a BOM. */
+  text: string
+  /** The modification time seen when the file was read; a mismatch is a conflict. */
+  expectedModifiedAt?: string
+  /** The size seen when the file was read; a mismatch is a conflict. */
+  expectedSize?: number
+  /** The file has a UTF-8 BOM; it is added back when writing. */
+  bom?: boolean
+  /** The dominant line ending; the content is written with it. */
+  eol?: '\n' | '\r\n'
+}
+
+/** Outcome of writing a project text file. */
+export interface FileWriteResult {
+  /** True when the file was written. */
+  ok: boolean
+  /** Present when the file could not be written. */
+  error?: FileErrorCode
+  /** The file changed on disk since it was read, so the write was refused. */
+  conflict?: boolean
+  /** The modification time after the write. */
+  modifiedAt?: string
+}
+
+/** Read one image inside a project. */
+export interface FileImageRequest {
+  projectId: string
+  /** Path relative to the project root, using `/` separators. */
+  path: string
+}
+
+/** An image from a project, encoded as a data URL. */
+export interface FileImageResult {
+  /** True when the image could be read. */
+  ok: boolean
+  /** The image encoded as a data URL. */
+  dataUrl?: string
+  /** Present when the image could not be read. */
+  error?: FileErrorCode
+}
+
 export const IPC = {
   snapshot: 'workspace:snapshot',
   pickProjectFolder: 'workspace:pick-project-folder',
@@ -457,6 +532,9 @@ export const IPC = {
   showInFolder: 'files:show-in-folder',
   openWithDefault: 'files:open-with-default',
   copyPath: 'files:copy-path',
+  readProjectFile: 'files:read',
+  writeProjectFile: 'files:write',
+  readProjectImage: 'files:read-image',
   prompt: 'agent:prompt',
   abort: 'agent:abort',
   state: 'agent:state',
@@ -509,6 +587,12 @@ export interface AgentBridge {
   openWithDefault(request: FilePathRequest): Promise<FilePathResult>
   /** Copy a project path (absolute or relative) to the clipboard. */
   copyPath(request: CopyPathRequest): Promise<FilePathResult>
+  /** Read a project text file for the document view. */
+  readProjectFile(request: FileReadRequest): Promise<FileReadResult>
+  /** Write a project text file back, refusing to overwrite outside changes. */
+  writeProjectFile(request: FileWriteRequest): Promise<FileWriteResult>
+  /** Read a project image as a data URL. */
+  readProjectImage(request: FileImageRequest): Promise<FileImageResult>
 
   prompt(sessionId: string, request: PromptRequest): Promise<void>
   abort(sessionId: string): Promise<void>
