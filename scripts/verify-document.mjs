@@ -47,6 +47,7 @@ function buildModules(outDir) {
     path.join(repoRoot, 'src/renderer/src/document-format.ts'),
     path.join(repoRoot, 'src/renderer/src/markdown-renderer.ts'),
     path.join(repoRoot, 'src/renderer/src/document-autosave.ts'),
+    path.join(repoRoot, 'src/renderer/src/document-paths.ts'),
     '--outDir',
     outDir,
     '--rootDir',
@@ -111,6 +112,9 @@ async function main() {
     } = format
     const { renderMarkdown } = markdown
     const { documentSaveReducer, hasPendingChanges } = autosave
+    const { documentDirectory, resolveDocumentRelativePath } = await import(
+      pathToFileURL(path.join(outDir, 'renderer/src/document-paths.js')).href
+    )
 
     section('Document file formats')
 
@@ -240,6 +244,43 @@ async function main() {
     check(
       reloaded.status === 'idle' && reloaded.text === '# C\n',
       'reloading from disk replaces the text and clears the conflict'
+    )
+
+    section('Document relative paths')
+
+    check(documentDirectory('docs/guide.md') === 'docs', 'the directory of a document is its folder')
+    check(documentDirectory('guide.md') === '', 'a document in the project root has no folder')
+    check(
+      resolveDocumentRelativePath('docs', 'diagram.png') === 'docs/diagram.png',
+      'a relative reference resolves against the folder of the document'
+    )
+    check(
+      resolveDocumentRelativePath('docs', './diagram.png') === 'docs/diagram.png',
+      'a leading dot segment is dropped'
+    )
+    check(
+      resolveDocumentRelativePath('docs', '../shared/diagram.png') === 'shared/diagram.png',
+      'a parent segment walks up inside the project'
+    )
+    check(
+      resolveDocumentRelativePath('docs', '../../diagram.png') === null,
+      'a reference that leaves the project root is refused'
+    )
+    check(
+      resolveDocumentRelativePath('', 'diagram.png') === 'diagram.png',
+      'a document in the project root resolves against the root'
+    )
+    check(
+      resolveDocumentRelativePath('docs', '/diagram.png') === null,
+      'a root-relative reference is refused'
+    )
+    check(
+      resolveDocumentRelativePath('docs', 'https://example.com/a.png') === null,
+      'a reference with a protocol is refused'
+    )
+    check(
+      resolveDocumentRelativePath('docs', 'my%20image.png') === 'docs/my image.png',
+      'a percent-encoded reference is decoded'
     )
 
     console.log(`\nResult: ${passed} passed, ${failed} failed`)
