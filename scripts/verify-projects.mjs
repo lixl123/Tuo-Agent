@@ -701,6 +701,8 @@ async function main() {
     fs.writeFileSync(path.join(docProject, 'binary.md'), Buffer.from([0xff, 0xfe, 0x00, 0x01]))
     fs.writeFileSync(path.join(docProject, 'huge.md'), 'x'.repeat(3 * 1024 * 1024))
     fs.writeFileSync(path.join(docProject, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    fs.writeFileSync(path.join(docProject, 'twice.md'), 'one\n')
+    fs.mkdirSync(path.join(docProject, 'folder.png'), { recursive: true })
     fs.chmodSync(path.join(docProject, 'plain.md'), 0o600)
 
     await service2.addProject(docProject)
@@ -779,10 +781,49 @@ async function main() {
     const plainMode = fs.statSync(path.join(docProject, 'plain.md')).mode & 0o777
     check(plainMode === 0o600, 'a write keeps the file permission bits')
 
+    // Two saves in a row: the second one relies on the size the first write
+    // reported, so the write result has to carry the new size.
+    const readTwice = await service2.readProjectDocument(docProjectId, 'twice.md')
+    const saveTwiceOne = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'twice.md',
+      text: 'two\n',
+      expectedModifiedAt: readTwice.modifiedAt,
+      expectedSize: readTwice.size
+    })
+    const saveTwiceTwo = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'twice.md',
+      text: 'three\n',
+      expectedModifiedAt: saveTwiceOne.modifiedAt,
+      expectedSize: saveTwiceOne.size
+    })
+    check(
+      saveTwiceOne.ok === true && saveTwiceOne.size === 4 &&
+        saveTwiceTwo.ok === true && saveTwiceTwo.conflict !== true &&
+        fs.readFileSync(path.join(docProject, 'twice.md'), 'utf8') === 'three\n',
+      'two saves in a row succeed when the second uses the size the first write reported'
+    )
+
+    const writeDirectory = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'folder.png',
+      text: 'x'
+    })
+    check(
+      writeDirectory.ok === false && writeDirectory.error === 'not_directory',
+      'writing to a directory is refused'
+    )
+
     const image = await service2.readProjectImage(docProjectId, 'logo.png')
     check(image.ok && image.dataUrl?.startsWith('data:image/png;base64,'), 'an image reads back as a data URL')
     const notImage = await service2.readProjectImage(docProjectId, 'plain.md')
     check(notImage.ok === false, 'a non-image file is not served as an image')
+    const imageDirectory = await service2.readProjectImage(docProjectId, 'folder.png')
+    check(
+      imageDirectory.ok === false && imageDirectory.error === 'not_directory',
+      'a directory is not served as an image'
+    )
 
     section('Resolving project paths for the file context menu')
 

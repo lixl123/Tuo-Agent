@@ -50,7 +50,7 @@
   - `src/shared/protocol.ts`：`export interface FileReadRequest { projectId: string; path: string }`
   - `src/shared/protocol.ts`：`export interface FileReadResult { ok: boolean; text?: string; size?: number; modifiedAt?: string; bom?: boolean; eol?: '\n' | '\r\n'; tooLarge?: boolean; notUtf8?: boolean; error?: FileErrorCode }`
   - `src/shared/protocol.ts`：`export interface FileWriteRequest { projectId: string; path: string; text: string; expectedModifiedAt?: string; expectedSize?: number; bom?: boolean; eol?: '\n' | '\r\n' }`
-  - `src/shared/protocol.ts`：`export interface FileWriteResult { ok: boolean; error?: FileErrorCode; conflict?: boolean; modifiedAt?: string }`
+  - `src/shared/protocol.ts`：`export interface FileWriteResult { ok: boolean; error?: FileErrorCode; conflict?: boolean; modifiedAt?: string; size?: number }`
   - `src/shared/protocol.ts`：`export interface FileImageRequest { projectId: string; path: string }`
   - `src/shared/protocol.ts`：`export interface FileImageResult { ok: boolean; dataUrl?: string; error?: FileErrorCode }`
   - `src/shared/protocol.ts`：`IPC.readProjectFile: 'files:read'`、`IPC.writeProjectFile: 'files:write'`、`IPC.readProjectImage: 'files:read-image'`
@@ -82,6 +82,8 @@
     fs.writeFileSync(path.join(docProject, 'binary.md'), Buffer.from([0xff, 0xfe, 0x00, 0x01]))
     fs.writeFileSync(path.join(docProject, 'huge.md'), 'x'.repeat(3 * 1024 * 1024))
     fs.writeFileSync(path.join(docProject, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    fs.writeFileSync(path.join(docProject, 'twice.md'), 'one\n')
+    fs.mkdirSync(path.join(docProject, 'folder.png'), { recursive: true })
     fs.chmodSync(path.join(docProject, 'plain.md'), 0o600)
 
     await service2.addProject(docProject)
@@ -160,10 +162,41 @@
     const mode = fs.statSync(path.join(docProject, 'plain.md')).mode & 0o777
     check(mode === 0o600, 'a write keeps the file permission bits')
 
+    // 两次连续保存：第二次用第一次写回结果里的 size。
+    const readTwice = await service2.readProjectDocument(docProjectId, 'twice.md')
+    const saveTwiceOne = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'twice.md',
+      text: 'two\n',
+      expectedModifiedAt: readTwice.modifiedAt,
+      expectedSize: readTwice.size
+    })
+    const saveTwiceTwo = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'twice.md',
+      text: 'three\n',
+      expectedModifiedAt: saveTwiceOne.modifiedAt,
+      expectedSize: saveTwiceOne.size
+    })
+    check(
+      saveTwiceOne.ok === true && saveTwiceOne.size === 4 &&
+        saveTwiceTwo.ok === true && saveTwiceTwo.conflict !== true,
+      'two saves in a row succeed when the second uses the size the first write reported'
+    )
+
+    const writeDirectory = await service2.writeProjectDocument(docProjectId, {
+      projectId: docProjectId,
+      path: 'folder.png',
+      text: 'x'
+    })
+    check(writeDirectory.ok === false && writeDirectory.error === 'not_directory', 'writing to a directory is refused')
+
     const image = await service2.readProjectImage(docProjectId, 'logo.png')
     check(image.ok && image.dataUrl?.startsWith('data:image/png;base64,'), 'an image reads back as a data URL')
     const notImage = await service2.readProjectImage(docProjectId, 'plain.md')
     check(notImage.ok === false, 'a non-image file is not served as an image')
+    const imageDirectory = await service2.readProjectImage(docProjectId, 'folder.png')
+    check(imageDirectory.ok === false && imageDirectory.error === 'not_directory', 'a directory is not served as an image')
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
@@ -225,19 +258,20 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   1. `await resolveProjectEntry(root, relativePath)`；抛错就 `return { ok: false, error: fileErrorCode(error) }`。
   2. 目标是目录 → `return { ok: false, error: 'not_directory' }`。
   3. `fs.stat` 取 `size`；`size > MAX_DOCUMENT_BYTES` → `return { ok: true, size, tooLarge: true }`。
-  4. `fs.readFile` 取 Buffer，用 `new TextDecoder('utf-8', { fatal: true }).decode(buffer)` 解码；抛错 → `return { ok: true, size, notUtf8: true }`。
+  4. `fs.readFile` 取 Buffer；读到的字节数再核对一次（文件可能在 `stat` 与 `readFile` 之间变大），超过上限 → `return { ok: true, size: buffer.byteLength, tooLarge: true }`。再用 `new TextDecoder('utf-8', { fatal: true }).decode(buffer)` 解码；抛错 → `return { ok: true, size, notUtf8: true }`。
   5. Buffer 以 `0xef 0xbb 0xbf` 开头 → `bom = true`，解码前先切掉这 3 个字节（切完再解码，避免 `fatal` 之外的 BOM 残留）。
   6. 数行尾：`text.split('\r\n').length - 1` 是 CRLF 数，`text.replace(/\r\n/g, '').split('\n').length - 1` 是裸 LF 数；CRLF 更多 → `eol = '\r\n'`，否则 `'\n'`。
   7. 返回 `{ ok: true, text, size, modifiedAt: normalizeMtime(stats.mtimeMs), bom, eol }`。
 - `writeProjectDocument(root, request)`：
   1. `await resolveProjectEntry(root, request.path)`；抛错 → `{ ok: false, error: fileErrorCode(error) }`。
-  2. `fs.stat` 取 `mtimeMs`、`size`、`mode`。
-  3. `request.expectedModifiedAt` 存在且 `normalizeMtime(mtimeMs) !== request.expectedModifiedAt` → `{ ok: false, conflict: true }`；`request.expectedSize` 存在且 `size !== request.expectedSize` → 同样返回 `{ ok: false, conflict: true }`。
-  4. 正文：`request.text.replace(/\r\n/g, '\n').replace(/\n/g, request.eol ?? '\n')`；`request.bom` 为真时前面拼 `\ufeff`。
-  5. 原子写：在**同一目录**写临时文件 `path.join(dir, '.' + name + '.tuo-tmp')`，用 `fs.writeFile(temp, content, { mode })` 带原权限位，再 `fs.rename(temp, absolute)` 覆盖原文件；任何一步失败都要 `fs.unlink(temp)` 清临时文件（用 try/catch 包住）。
-  6. 写完再 `fs.stat` 取新的 `mtimeMs`，返回 `{ ok: true, modifiedAt: normalizeMtime(newMtime) }`。
+  2. 目标是目录 → `{ ok: false, error: 'not_directory' }`（与读路径一致）。
+  3. `fs.stat` 取 `mtimeMs`、`size`、`mode`。
+  4. `request.expectedModifiedAt` 存在且 `normalizeMtime(mtimeMs) !== request.expectedModifiedAt` → `{ ok: false, conflict: true }`；`request.expectedSize` 存在且 `size !== request.expectedSize` → 同样返回 `{ ok: false, conflict: true }`。
+  5. 正文：`request.text.replace(/\r\n/g, '\n').replace(/\n/g, request.eol ?? '\n')`；`request.bom` 为真时前面拼 `\ufeff`。
+  6. 原子写：在**同一目录**写临时文件 `path.join(dir, '.' + name + '.tuo-tmp-' + randomUUID())`（临时名带随机后缀，免得覆盖项目里本来就有的同名文件，也免得两次并发写抢同一个路径），用 `fs.writeFile(temp, content, { mode })` 带原权限位（`writeFile` 会按 umask 屏蔽 mode，写完再 `chmod` 一次还原），再 `fs.rename(temp, absolute)` 覆盖原文件；任何一步失败都要 `fs.unlink(temp)` 清临时文件（用 try/catch 包住）。
+  7. 写完再 `fs.stat` 取新的 `mtimeMs` 与 `size`，返回 `{ ok: true, modifiedAt: normalizeMtime(newMtime), size: newSize }`。
 - `readProjectImage(root, relativePath)`：
-  1. `resolveProjectEntry` 校验路径。
+  1. `resolveProjectEntry` 校验路径；目标是目录 → `{ ok: false, error: 'not_directory' }`。
   2. 按扩展名查 `IMAGE_MIME_TYPES`；查不到 → `{ ok: false, error: 'unreadable' }`。
   3. `fs.stat` 大小 > `MAX_IMAGE_BYTES` → `{ ok: false, error: 'unreadable' }`。
   4. 读 Buffer，返回 `{ ok: true, dataUrl: 'data:' + mime + ';base64,' + buffer.toString('base64') }`。
@@ -709,9 +743,10 @@ export function DocumentView(props: DocumentViewProps): React.JSX.Element
 
 1. 打开文件：`useEffect` 里 `window.agent.readProjectFile({ projectId, path })`；`ok` 且有 `text` → `dispatch({ type: 'loaded', ... })`；`tooLarge` → 显示 `doc.tooLarge`；`notUtf8` → 显示 `doc.notUtf8` 且**只读**；`error` → 显示对应错误文案。
 2. 编辑：`CodeEditor` 的 `onChange` → `dispatch({ type: 'edited', text })`。
-3. 自动保存：`useEffect` 依赖 `state.status === 'dirty'` 与 `state.text`，起一个 500 ms 的定时器；定时器到点 → `dispatch({ type: 'save-started' })` 并调 `window.agent.writeProjectFile({ projectId, path, text: state.text, expectedModifiedAt: state.modifiedAt, expectedSize: state.size, bom: state.bom, eol: state.eol })`。
-4. 保存结果：`ok` → `dispatch({ type: 'save-succeeded', modifiedAt: result.modifiedAt, size: newSize })`；`conflict` → `dispatch({ type: 'save-conflict' })`；其他 → `dispatch({ type: 'save-failed', error: result.error })`。
-   - `newSize`：写回后的字节数。渲染层没有 `Buffer`，用 `new TextEncoder().encode(state.text).length` 加上 BOM 的 3 字节（`state.bom` 为真时）算出来。
+3. 自动保存：`useEffect` 依赖 `state.status === 'dirty'` 与 `state.text`，起一个 500 ms 的定时器；定时器到点 → `dispatch({ type: 'save-started' })` 并调 `window.agent.writeProjectFile({ projectId, path, text: state.text, expectedModifiedAt: state.modifiedAt, expectedSize: state.size, bom: state.bom, eol: state.eol })`。其中 `state.modifiedAt` 与 `state.size` 始终是**上一次读或写的结果**（写的结果见第 4 条），不能一直拿打开文件时的旧值。
+4. 保存结果：`ok` → `dispatch({ type: 'save-succeeded', modifiedAt: result.modifiedAt, size: result.size })`；`conflict` → `dispatch({ type: 'save-conflict' })`；其他 → `dispatch({ type: 'save-failed', error: result.error })`。
+   - `result.size`：主进程写回后磁盘上的字节数（`FileWriteResult.size`）。**下一次保存的 `expectedSize` 用它**。
+   - **不要**在渲染层自己算字节数：`TextEncoder` 那套对 CRLF 文件算不对，会把下一次保存变成假冲突。
    - **必须更新 `modifiedAt`**（用主进程返回的值），否则第二次保存必然误报冲突。
 5. 冲突 UI：`status === 'conflict'` 时在头部下方显示一条 `.doc-conflict` 横条，文案 `doc.conflict`，两个按钮：`doc.reload`（重新 `readProjectFile` 并 `dispatch({ type: 'reloaded', ... })`）与 `doc.overwrite`（再调一次 `writeProjectFile`，**不带** `expectedModifiedAt` / `expectedSize`）。
 6. 卸载 / 切换文件：`useEffect` 的 cleanup 里，如果 `state.text !== state.baseline`，**同步触发一次保存**（用一个 `flushRef` 记住最新的 save 函数；cleanup 里调用它）。切换项目由 `FilePane` 卸载本组件触发，同样走到 cleanup。

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type {
@@ -81,6 +82,12 @@ export async function readProjectDocument(
     return { ok: false, error: fileErrorCode(error) }
   }
 
+  // The file may have grown between the stat and the read, so the size limit
+  // is checked again on what was really read.
+  if (buffer.byteLength > MAX_DOCUMENT_BYTES) {
+    return { ok: true, size: buffer.byteLength, tooLarge: true }
+  }
+
   const bom = buffer.subarray(0, UTF8_BOM.length).equals(UTF8_BOM)
   const body = bom ? buffer.subarray(UTF8_BOM.length) : buffer
 
@@ -112,11 +119,16 @@ export async function writeProjectDocument(
   request: FileWriteRequest
 ): Promise<FileWriteResult> {
   let absolute: string
+  let isDirectory: boolean
   try {
     const resolved = await resolveProjectEntry(root, request.path)
     absolute = resolved.absolute
+    isDirectory = resolved.isDirectory
   } catch (error) {
     return { ok: false, error: fileErrorCode(error) }
+  }
+  if (isDirectory) {
+    return { ok: false, error: 'not_directory' }
   }
 
   let stats
@@ -142,7 +154,9 @@ export async function writeProjectDocument(
 
   const mode = stats.mode & 0o777
   const directory = path.dirname(absolute)
-  const temporary = path.join(directory, `.${path.basename(absolute)}.tuo-tmp`)
+  // The temporary name carries a random suffix, so it never overwrites a file
+  // the project happens to own and two concurrent writes never share a path.
+  const temporary = path.join(directory, `.${path.basename(absolute)}.tuo-tmp-${randomUUID()}`)
   try {
     await fs.writeFile(temporary, content, { mode })
     // `writeFile` masks the mode with the umask, so the original bits are
@@ -160,7 +174,7 @@ export async function writeProjectDocument(
   } catch (error) {
     return { ok: false, error: fileErrorCode(error) }
   }
-  return { ok: true, modifiedAt: normalizeMtime(updated.mtimeMs) }
+  return { ok: true, modifiedAt: normalizeMtime(updated.mtimeMs), size: updated.size }
 }
 
 /**
@@ -172,11 +186,16 @@ export async function readProjectImage(
   relativePath: string
 ): Promise<FileImageResult> {
   let absolute: string
+  let isDirectory: boolean
   try {
     const resolved = await resolveProjectEntry(root, relativePath)
     absolute = resolved.absolute
+    isDirectory = resolved.isDirectory
   } catch (error) {
     return { ok: false, error: fileErrorCode(error) }
+  }
+  if (isDirectory) {
+    return { ok: false, error: 'not_directory' }
   }
 
   const extension = path.extname(absolute).slice(1).toLowerCase()

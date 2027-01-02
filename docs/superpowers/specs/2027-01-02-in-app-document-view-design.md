@@ -1,6 +1,6 @@
 # 应用内文档视图设计（双击直接打开 md）
 
-- 版本：1.2
+- 版本：1.3
 - 状态：待评审
 - 最后更新：2027-01-02
 
@@ -9,6 +9,8 @@
 > 1.1 修订：并入 builder check 的核对结果——面板宽度受 `styles.css` 里 `38vw` 的封顶限制，文档模式需要同时放开这一层；宽度与模式的状态归属定在 `App.tsx` / `FilePane.tsx` 之间；markdown-it 输出的类名改由 renderer 规则直接挂上既有的 `.md-*`；主题属性是 `data-ds-theme`（不是 `data-theme`）；冲突判定统一到毫秒精度的 mtime 并加 `expectedSize`；图片相对路径以 md 文件所在目录为基准；去掉 `@types/markdown-it`（markdown-it 15 自带类型）。
 >
 > 1.2 修订：写计划时定下两处与 1.1 的差异——`document-io.ts` 改为直接用 `node:fs/promises`（与 `project-files.ts` 一致，不注入 fs 依赖，无头测试用真实临时目录）；`FileWriteRequest` 增加 `bom` 与 `eol`，由渲染层把读文件时拿到的 BOM/行尾原样带回去。
+>
+> 1.3 修订：`FileWriteResult` 增加 `size`（写回后磁盘上的字节数）。渲染层下一次保存的 `expectedSize` 必须用它，不能用读文件时的旧大小，也不能自己按字符数算——CRLF 文件的字节数算不对。
 
 ## 1. 意图
 
@@ -154,6 +156,8 @@ export interface FileWriteResult {
   conflict?: boolean
   /** 写入成功后的修改时间。 */
   modifiedAt?: string
+  /** 写入成功后的字节数；下一次保存拿它当 `expectedSize`。 */
+  size?: number
 }
 ```
 
@@ -187,7 +191,7 @@ export async function readProjectImage(root: string, relativePath: string): Prom
 `readProjectDocument(request, deps)`：
 
 1. `resolveProjectPath` 解析路径（越界 / 不存在 → 对应错误码）。
-2. `stat` 取大小；超过上限（**2 MB**）→ 返回 `tooLarge: true`，不给内容。
+2. `stat` 取大小；超过上限（**2 MB**）→ 返回 `tooLarge: true`，不给内容。读完之后再核对一次实际读到的字节数——文件可能在 `stat` 与 `readFile` 之间变大。
 3. `readFile` 读成 Buffer，用 `new TextDecoder('utf-8', { fatal: true })` 严格解码。**解码失败 → 返回 `notUtf8: true`**，只读打开，不允许编辑（避免用 U+FFFD 回写把文件改坏）。
 4. 去掉 BOM（记 `bom`），统计 CRLF 与 LF 的数量，多的那个作为 `eol`。
 5. 返回 `text`、`size`、`modifiedAt`（`stat.mtimeMs` 的 ISO 串）、`bom`、`eol`。
@@ -197,10 +201,10 @@ export async function readProjectImage(root: string, relativePath: string): Prom
 `writeProjectDocument(request, deps)`：
 
 1. 再次 `resolveProjectPath`（**写盘必须重新校验**，不信任渲染层缓存的绝对路径）。
-2. `stat` 取当前 mtime 与大小；与 `expectedModifiedAt` / `expectedSize` 任一不一致 → 返回 `conflict: true`，**不写**。
+2. `stat` 取当前 mtime 与大小；与 `expectedModifiedAt` / `expectedSize` 任一不一致 → 返回 `conflict: true`，**不写**。目标是目录 → `not_directory`（与读路径一致）。
 3. 内容按请求里的 `bom` 与 `eol` 还原（渲染层读文件时拿到这两个值，写回时原样带回去：行尾统一成原文件的主导换行符，带 BOM 的文件补回 BOM）。
-4. `writeAtomic`：在同目录写临时文件（`.<name>.tuo-tmp`），把原文件的 `mode` 带过去，再 `rename` 覆盖原文件。同目录保证 rename 是同一文件系统内的原子操作；临时文件失败时清理。
-5. 返回新的 `modifiedAt`（同一个归一化函数）。
+4. `writeAtomic`：在同目录写临时文件（`.<name>.tuo-tmp-<随机后缀>`），把原文件的 `mode` 带过去，再 `rename` 覆盖原文件。同目录保证 rename 是同一文件系统内的原子操作；临时文件失败时清理。临时名带随机后缀，免得覆盖项目里本来就有的同名文件，也免得两次并发写抢同一个路径。
+5. 返回新的 `modifiedAt`（同一个归一化函数）和写回后的字节数 `size`——渲染层下一次保存的 `expectedSize` 用它，否则第二次保存会被误判成冲突。
 
 冲突检测用 mtime（毫秒精度）+ 字节数，不引入内容哈希（那要求每次保存都全量读一遍磁盘）。
 

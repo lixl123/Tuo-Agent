@@ -497,6 +497,8 @@ export interface FileWriteResult {
   conflict?: boolean
   /** The modification time after the write. */
   modifiedAt?: string
+  /** Size on disk after the write, in bytes; used as the next expected size. */
+  size?: number
 }
 
 /** Read one image inside a project. */
