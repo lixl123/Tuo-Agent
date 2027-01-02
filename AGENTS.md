@@ -16,6 +16,7 @@ re-implemented in `src/renderer/src/styles.css` as `--ds-*` custom properties.
 
 - Electron 45 (main = ESM, preload = CJS), electron-vite 6, Vite 8, React 19, TypeScript 5.9
 - pi SDK 1.12 (`@earendil-works/pi-coding-agent`), model config reused from `~/.pi/agent`
+- Renderer: markdown-it 15 + CodeMirror 6 (the in-app document view)
 
 ## Commands
 
@@ -29,6 +30,7 @@ npm run smoke            # headless pi SDK smoke test
 npm run verify:features  # model list/switch/thinking + image attachment, real pi call
 node scripts/verify-projects.mjs  # headless project store / multi-session routing / file-path & search checks
 node scripts/verify-composer.mjs  # headless `/` skill and `@` file trigger checks
+npm run verify:document   # headless document-view helper checks (format table, markdown renderer, autosave, paths)
 npm run verify:usage       # headless provider quota parsing checks
 npm run verify:update      # headless update checks (version compare, asset pick, download)
 node scripts/verify-ui.mjs        # CDP UI smoke (run `npm run build` first; temp user-data dir)
@@ -103,15 +105,21 @@ src/
   main/workspace.ts      Projects, conversations, per-session AgentHosts and the model store
   main/project-store.ts  projects.json persistence (userData, mode 0600, sanitized on load)
   main/project-files.ts  Path-validated directory listing for the right-hand file pane
+  main/document-io.ts   Read/write of a project's text files (UTF-8 check, BOM/EOL, atomic write, conflict check)
+  main/external-url.ts  URL allowlist for the OS browser + the same-page comparison of the navigation guard
   main/provider-usage.ts  Remaining provider quota (the MiniMax subscription plan)
   main/agent-host.ts     Owns ONE pi AgentSession; translates pi events → AgentUiEvent
   preload/index.ts       contextBridge: exposes window.agent (sandbox: true, contextIsolation: true)
   renderer/src/App.tsx   Shell: sidebar + top strip + overview/chat + composer + file pane
   renderer/src/state.ts  Event → UI reducer (chat) + per-session workspace reducer
   renderer/src/composer-triggers.ts  Pure `/` skill + `@` file trigger parsing, insertion, filtering
+  renderer/src/document-format.ts  Which extensions open in the document view (pure)
+  renderer/src/markdown-renderer.ts  markdown-it renderer for the document view (pure)
+  renderer/src/document-autosave.ts  Save-state reducer of the document view (pure)
+  renderer/src/document-paths.ts  Relative-path resolution inside a document (pure)
   renderer/src/file-action-runner.ts  Runs a file-pane OS action and logs its failure
   renderer/src/window-state.ts  Window/fullscreen state → CSS hooks on the document element
-  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, ProviderLogo, …
+  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, DocumentView, CodeEditor, ProviderLogo, …
   renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces (composer, images, …) + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
@@ -158,11 +166,56 @@ src/
   containing folder, open the file with the default app, copy the absolute or the
   project-relative path. The main process resolves every path with the same
   `resolveInsideRoot` rules as the listing, so nothing outside the project can be opened.
-- **Double-clicking a file row opens it with the OS default application** — the same action as
-  the context menu's "Open with Default App", over the same `files:open-with-default` channel, so
-  the path is validated by the main process exactly as before. The row is a `<button>`, so Enter
-  opens it too. A single click does nothing, and a double click on a *folder* expands it once
-  instead of toggling it twice (the second click of the series is ignored via `event.detail`).
+- **Double-clicking a file row opens it** — a document extension (see *Document view* below)
+  opens in the pane itself; every other file is handed to the OS default application, the same
+  action as the context menu's "Open with Default App", over the same `files:open-with-default`
+  channel, so the path is validated by the main process exactly as before. The row is a `<button>`,
+  so Enter opens it too. A single click does nothing, and a double click on a *folder* expands it
+  once instead of toggling it twice (the second click of the series is ignored via `event.detail`).
+
+### Document view
+
+The file pane doubles as a document viewer. A file whose extension is in `DOCUMENT_EXTENSIONS`
+(`src/renderer/src/document-format.ts`: `md`, `markdown`, `txt`, `json`, `yml`, `yaml`, `toml`)
+opens **inside the pane** on a double click; every other file still goes to the OS default
+application. The back button (and a project change) puts the tree back, flushing the pending
+edit first.
+
+- **Rendering.** Markdown (`.md`, `.markdown`) is rendered by `markdown-it`
+  (`renderer/src/markdown-renderer.ts`, `html: false`, so a file can never inject markup); the
+  output reuses the `md-*` class names the stylesheet already defines for the chat renderer. The
+  header toggles between the rendered view and the source view. Every other document is
+  source-only.
+- **Editing.** The source view is a CodeMirror 6 instance (`components/CodeEditor.tsx`); the
+  language follows the extension (markdown / JSON / YAML / plain text). The editor is created
+  once and afterwards only reconfigured through its compartments.
+- **Autosave.** An edit is written back 500 ms after the last keystroke. The write is **not** a
+  plain debounce: one request is in flight at a time and an edit made during a running write is
+  picked up by the next round of the same loop, so two writes can never race.
+  `renderer/src/document-autosave.ts` holds the state machine (`idle` / `dirty` / `saving` /
+  `saved` / `conflict` / `error`).
+- **Writing.** `main/document-io.ts` writes through a temporary file in the same folder and renames
+  it over the original, so the replacement is atomic; the original permission bits, the UTF-8 BOM
+  and the dominant line ending are preserved. Files over 2 MB and files that are not valid UTF-8
+  are reported (`tooLarge` / `notUtf8`) and never edited.
+- **Conflicts.** A write carries the mtime and the size the file had when it was read. When either
+  no longer matches, the main process refuses the write (`conflict`), and the view offers
+  **reload from disk** or **overwrite** — an overwrite drops the expectations and writes anyway.
+- **Paths.** Every path is resolved with the same `resolveInsideRoot` rules as the file listing
+  (through `resolveProjectEntry`), so absolute paths, `..` traversal and escaping symlinks are
+  rejected. A relative reference inside a document (an image) is resolved against the directory of
+  the document, not against the project root (`renderer/src/document-paths.ts`).
+- **Images and links.** A relative image is read by the main process and shown as a data URL
+  (known image extensions only, 1 MB at most); an `http` / `https` / `mailto` link is handed to the
+  OS browser. `main/external-url.ts` holds that allowlist and the same-page comparison the
+  `will-navigate` guard uses to refuse a cross-page navigation while a reload of the current page
+  stays possible.
+- **IPC.** `files:read`, `files:write` and `files:read-image` (`src/shared/protocol.ts`), exposed on
+  the preload bridge as `readProjectFile`, `writeProjectFile` and `readProjectImage`.
+
+The pure helpers are covered by `npm run verify:document`; the CDP smoke test drives the real app
+(opening, rendering, the source toggle, autosave reaching disk, the conflict banner, the relative
+image, the link hand-off, the flush and the pane width).
 
 ### Composer suggestion menus (`/` skills, `@` files)
 
@@ -277,6 +330,14 @@ download and install it:
   path such as `src="/logo.svg"` resolves to `file:///logo.svg` and renders a broken image.
   Reference `public/` files with `${import.meta.env.BASE_URL}logo.svg` (`/` in dev, `./` in a
   build) — the same base Vite rewrites in `index.html`.
+- **Two markdown renderers, on purpose.** The document view has its own renderer
+  (`renderer/src/markdown-renderer.ts`, markdown-it). The chat message renderer
+  (`components/Markdown.tsx`) is a separate, lightweight implementation and is **not** touched by
+  the document view — do not "unify" the two.
+- **Third-party licenses.** The renderer dependencies added for the document view — `markdown-it`
+  and the CodeMirror 6 packages (`codemirror`, `@codemirror/lang-markdown`, `@codemirror/lang-json`,
+  `@codemirror/lang-yaml`, `@codemirror/language`, `@codemirror/state`, `@lezer/highlight`) — are
+  all MIT.
 
 ## Debug switches
 
@@ -302,7 +363,9 @@ settings, user-added models (MiniMax, Kimi presets), multi-project workspace (pr
 per-project conversations with per-session hosts, background runs, persisted project/session
 state), right-hand lazily loaded file pane with path validation, file pane context menu
 (open containing folder, open with default app, copy path) and double-click to open a file with
-the default app, in-app update check with a download-and-install flow (settings → 通用 → 更新).
+the default app, in-app document view (markdown rendering with a source toggle, CodeMirror 6
+editing, autosave to disk, conflict banner), in-app update check with a download-and-install flow
+(settings → 通用 → 更新).
 
 Not done yet: transcript persistence across app restarts (`SessionManager.inMemory()` is still used),
 forking conversations, deliverables/diff panel, MCP management UI, more provider presets,
