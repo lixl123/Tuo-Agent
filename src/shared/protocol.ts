@@ -350,7 +350,14 @@ export interface AgentEventEnvelope {
 export type WorkspaceEvent = { type: 'snapshot'; snapshot: AppSnapshot }
 
 /** Reason a directory could not be listed. */
-export type FileErrorCode = 'outside' | 'not_found' | 'denied' | 'not_directory' | 'unreadable'
+export type FileErrorCode =
+  | 'outside'
+  | 'not_found'
+  | 'denied'
+  | 'not_directory'
+  | 'unreadable'
+  | 'exists'
+  | 'invalid_name'
 
 /** One entry of a project folder, as listed by the file pane. */
 export interface FileNode {
@@ -395,6 +402,8 @@ export interface FileSearchRequest {
   query: string
   /** Maximum number of entries to return. Main clamps it to a safe range. */
   limit?: number
+  /** Also return matching folders, for the file pane search. */
+  includeDirectories?: boolean
 }
 
 export interface FileSearchResult {
@@ -403,6 +412,27 @@ export interface FileSearchResult {
   truncated: boolean
   /** Present when the project folder could not be searched. */
   error?: FileErrorCode
+}
+
+/** Create a new empty file or folder inside a project folder. */
+export interface FileCreateRequest {
+  projectId: string
+  /** Relative path of the parent folder; empty or omitted means the root. */
+  path?: string
+  /** Name of the new entry; must be a single path segment. */
+  name: string
+  /** Whether to create a file or a folder. */
+  kind: 'file' | 'directory'
+}
+
+/** Outcome of creating a project file or folder. */
+export interface FileCreateResult {
+  /** True when the entry was created. */
+  ok: boolean
+  /** Present when the entry could not be created. */
+  error?: FileErrorCode
+  /** The entry that was created. */
+  node?: FileNode
 }
 
 /** A project path resolved to a concrete location on disk. */
@@ -568,6 +598,7 @@ export const IPC = {
   selectSession: 'workspace:select-session',
   listProjectFiles: 'files:list',
   searchProjectFiles: 'files:search',
+  createProjectEntry: 'files:create',
   showInFolder: 'files:show-in-folder',
   openWithDefault: 'files:open-with-default',
   copyPath: 'files:copy-path',
@@ -627,6 +658,8 @@ export interface AgentBridge {
   listProjectFiles(request: FileListRequest): Promise<FileListResult>
   /** Search a project's files by path, for the composer's `@` mention menu. */
   searchProjectFiles(request: FileSearchRequest): Promise<FileSearchResult>
+  /** Create an empty file or folder inside a project folder. */
+  createProjectEntry(request: FileCreateRequest): Promise<FileCreateResult>
   /** Reveal a file in the OS file manager, or open a directory. */
   showInFolder(request: FilePathRequest): Promise<FilePathResult>
   /** Open a file with the OS default application. */

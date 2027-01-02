@@ -27,7 +27,9 @@
 }
 
 .file-context-menu-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   padding: 6px 8px;
   border: 0;
@@ -38,6 +40,22 @@
   font-family: inherit;
   font-size: 12.5px;
   text-align: left;
+}
+
+.file-menu-icon {
+  flex: none;
+  color: var(--ds-label-caption);
+}
+
+.file-context-menu-item:hover .file-menu-icon,
+.file-context-menu-item.selected .file-menu-icon {
+  color: currentColor;
+}
+
+.file-context-menu-sep {
+  height: 0.5px;
+  margin: 4px 6px;
+  background: var(--ds-border-l1);
 }
 
 .file-context-menu-item:hover,

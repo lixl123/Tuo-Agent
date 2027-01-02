@@ -662,6 +662,10 @@ button {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* `overflow-y: auto` turns the horizontal axis into `auto` as well, so any
+     one-pixel overflow would raise a horizontal scrollbar that flickers while
+     the answer streams. The chat content never scrolls sideways: it wraps. */
+  overflow-x: hidden;
   overscroll-behavior-y: none;
   padding: 16px calc(var(--ds-composer-side-clearance) + 16px) 8px;
 }
@@ -671,6 +675,8 @@ button {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
+  /* Long tokens (paths, URLs, hashes) break instead of widening the column. */
+  overflow-wrap: anywhere;
 }
 
 .flow-row {
@@ -789,9 +795,15 @@ button {
   white-space: nowrap;
 }
 
+/* While the thinking streams, the tail of the line fades out. The text is
+   clipped at the edge of the row instead of being painted over it: an
+   overflowing line would widen the chat column and raise a horizontal
+   scrollbar that flickers with every chunk of the stream. */
 .reasoning-summary[data-streaming='true'] {
   mask-image: linear-gradient(to right, black calc(100% - 48px), transparent);
-  overflow: visible;
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 48px), transparent);
+  overflow: hidden;
+  text-overflow: clip;
 }
 
 .reasoning-chevron {
@@ -912,6 +924,7 @@ button {
   margin: 12px 0 6px;
   font-size: 15px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .md-heading.level-1 {
@@ -932,9 +945,11 @@ button {
 
 .md-list li {
   margin: 2px 0;
+  overflow-wrap: anywhere;
 }
 
 .md-inline-code {
+  overflow-wrap: anywhere;
   background: var(--ds-bg-layer-2);
   border-radius: var(--ds-radius-xs);
   padding: 1px 5px;

@@ -9,6 +9,8 @@ import {
   type AppSnapshot,
   type CopyPathRequest,
   type CustomProvider,
+  type FileCreateRequest,
+  type FileCreateResult,
   type FileImageRequest,
   type FileImageResult,
   type FileListRequest,
@@ -79,6 +81,9 @@ const bridge = {
   },
   searchProjectFiles(request: FileSearchRequest): Promise<FileSearchResult> {
     return ipcRenderer.invoke(IPC.searchProjectFiles, request)
+  },
+  createProjectEntry(request: FileCreateRequest): Promise<FileCreateResult> {
+    return ipcRenderer.invoke(IPC.createProjectEntry, request)
   },
   showInFolder(request: FilePathRequest): Promise<FilePathResult> {
     return ipcRenderer.invoke(IPC.showInFolder, request)

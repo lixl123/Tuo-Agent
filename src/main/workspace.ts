@@ -9,6 +9,8 @@ import {
   type AgentUiEvent,
   type AppSnapshot,
   type CustomProvider,
+  type FileCreateRequest,
+  type FileCreateResult,
   type FileImageResult,
   type FileListRequest,
   type FileListResult,
@@ -37,7 +39,13 @@ import {
   readProjectImage as readImage,
   writeProjectDocument as writeDocument
 } from './document-io.js'
-import { fileErrorCode, listProjectDirectory, resolveProjectEntry, searchProjectFiles } from './project-files.js'
+import {
+  createProjectEntry as createEntry,
+  fileErrorCode,
+  listProjectDirectory,
+  resolveProjectEntry,
+  searchProjectFiles
+} from './project-files.js'
 import {
   ProjectStore,
   type StoredProject,
@@ -551,10 +559,29 @@ export class WorkspaceService {
       return { entries: [], truncated: false, error: 'not_found' }
     }
     try {
-      const result = await searchProjectFiles(project.path, query, request.limit)
+      const result = await searchProjectFiles(project.path, query, request.limit, {
+        includeDirectories: request.includeDirectories === true
+      })
       return { entries: result.entries, truncated: result.truncated }
     } catch (error) {
       return { entries: [], truncated: false, error: fileErrorCode(error) }
+    }
+  }
+
+  /** Create an empty file or folder inside a project folder. */
+  async createProjectEntry(request: FileCreateRequest): Promise<FileCreateResult> {
+    const project = request?.projectId ? this.projects.get(request.projectId) : undefined
+    if (!project) return { ok: false, error: 'not_found' }
+    try {
+      const node = await createEntry(
+        project.path,
+        typeof request.path === 'string' ? request.path : '',
+        request.name,
+        request.kind
+      )
+      return { ok: true, node }
+    } catch (error) {
+      return { ok: false, error: fileErrorCode(error) }
     }
   }
 

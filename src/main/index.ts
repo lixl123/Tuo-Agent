@@ -30,6 +30,7 @@ import {
   type AddCustomModelRequest,
   type AppInfo,
   type CopyPathRequest,
+  type FileCreateRequest,
   type FileImageRequest,
   type FileListRequest,
   type FilePathRequest,
@@ -302,6 +303,10 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.searchProjectFiles, async (_event, request: FileSearchRequest) => {
     return workspace.searchProjectFiles(request)
+  })
+
+  ipcMain.handle(IPC.createProjectEntry, async (_event, request: FileCreateRequest) => {
+    return workspace.createProjectEntry(request)
   })
 
   ipcMain.handle(

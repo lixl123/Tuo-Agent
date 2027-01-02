@@ -45,6 +45,12 @@ function mapFsError(error: unknown): ProjectFileError {
   if (code === 'ENOENT' || code === 'ENOTDIR') {
     return new ProjectFileError('not_found', 'Folder not found')
   }
+  if (code === 'EEXIST') {
+    return new ProjectFileError('exists', 'An entry with that name already exists')
+  }
+  if (code === 'EINVAL' || code === 'ENAMETOOLONG') {
+    return new ProjectFileError('invalid_name', 'Invalid name')
+  }
   return new ProjectFileError(
     'unreadable',
     error instanceof Error ? error.message : String(error)
@@ -121,6 +127,8 @@ export function fileErrorCode(error: unknown): FileErrorCode {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   if (code === 'EACCES' || code === 'EPERM') return 'denied'
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'not_found'
+  if (code === 'EEXIST') return 'exists'
+  if (code === 'EINVAL' || code === 'ENAMETOOLONG') return 'invalid_name'
   return 'unreadable'
 }
 
@@ -236,6 +244,69 @@ export async function listProjectDirectory(
   return { path: target.relative, entries }
 }
 
+/**
+ * Create an empty file or folder inside an existing project folder. The name
+ * must be one path segment; the parent folder is validated with the same
+ * rules as directory listings, so nothing can be created outside the project.
+ */
+export async function createProjectEntry(
+  root: string,
+  relativeDir: string,
+  name: string,
+  kind: 'file' | 'directory'
+): Promise<FileNode> {
+  if (kind !== 'file' && kind !== 'directory') {
+    throw new ProjectFileError('invalid_name', 'Unknown entry kind')
+  }
+  const trimmed = typeof name === 'string' ? name.trim() : ''
+  if (
+    !trimmed ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('\0') ||
+    NOISE_NAMES.has(trimmed)
+  ) {
+    throw new ProjectFileError('invalid_name', 'Invalid name')
+  }
+
+  const target = await resolveInsideRoot(root, typeof relativeDir === 'string' ? relativeDir : '')
+  let stats
+  try {
+    stats = await fs.stat(target.targetReal)
+  } catch (error) {
+    throw mapFsError(error)
+  }
+  if (!stats.isDirectory()) {
+    throw new ProjectFileError('not_directory', 'Not a folder')
+  }
+
+  const absolute = path.join(target.targetReal, trimmed)
+  if (!isInside(target.rootReal, absolute)) {
+    throw new ProjectFileError('outside', 'Path escapes the project folder')
+  }
+
+  try {
+    if (kind === 'directory') {
+      await fs.mkdir(absolute)
+    } else {
+      await fs.writeFile(absolute, '', { flag: 'wx' })
+    }
+  } catch (error) {
+    throw mapFsError(error)
+  }
+
+  const relative = target.relative ? `${target.relative}/${trimmed}` : trimmed
+  const node: FileNode = { name: trimmed, path: relative, kind }
+  if (kind === 'file') {
+    node.size = 0
+    const extension = path.extname(trimmed)
+    if (extension) node.extension = extension.slice(1).toLowerCase()
+  }
+  return node
+}
+
 const SEARCH_DEFAULT_LIMIT = 100
 const SEARCH_MAX_LIMIT = 200
 const SEARCH_MAX_ENTRIES = 30_000
@@ -275,8 +346,10 @@ function scorePathMatch(relativePath: string, query: string): number | null {
 export async function searchProjectFiles(
   root: string,
   query = '',
-  limit = SEARCH_DEFAULT_LIMIT
+  limit = SEARCH_DEFAULT_LIMIT,
+  options: { includeDirectories?: boolean } = {}
 ): Promise<{ entries: FileNode[]; truncated: boolean }> {
+  const includeDirectories = options.includeDirectories === true
   const target = await resolveInsideRoot(root, '')
   const trimmedQuery = typeof query === 'string' ? query.trim() : ''
   const maxResults = Math.min(
@@ -284,7 +357,7 @@ export async function searchProjectFiles(
     Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : SEARCH_DEFAULT_LIMIT)
   )
 
-  const files: string[] = []
+  const candidates: Array<{ path: string; kind: FileNode['kind'] }> = []
   let visited = 0
   let hitBudget = false
   const queue: Array<{ abs: string; rel: string; depth: number }> = [
@@ -313,24 +386,25 @@ export async function searchProjectFiles(
 
       const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
+        if (includeDirectories) candidates.push({ path: rel, kind: 'directory' })
         if (current.depth < SEARCH_MAX_DEPTH) {
           queue.push({ abs: path.join(current.abs, entry.name), rel, depth: current.depth + 1 })
         }
       } else if (entry.isFile()) {
-        files.push(rel)
+        candidates.push({ path: rel, kind: 'file' })
       }
     }
     if (hitBudget) break
   }
 
-  const matched: Array<{ path: string; score: number }> = []
-  for (const filePath of files) {
+  const matched: Array<{ path: string; kind: FileNode['kind']; score: number }> = []
+  for (const candidate of candidates) {
     if (!trimmedQuery) {
-      matched.push({ path: filePath, score: 0 })
+      matched.push({ ...candidate, score: 0 })
       continue
     }
-    const score = scorePathMatch(filePath, trimmedQuery)
-    if (score !== null) matched.push({ path: filePath, score })
+    const score = scorePathMatch(candidate.path, trimmedQuery)
+    if (score !== null) matched.push({ ...candidate, score })
   }
 
   matched.sort((left, right) => {
@@ -343,12 +417,14 @@ export async function searchProjectFiles(
   })
 
   const selected = matched.slice(0, maxResults)
-  const entries: FileNode[] = selected.map(({ path: relativePath }) => {
+  const entries: FileNode[] = selected.map(({ path: relativePath, kind }) => {
     const slash = relativePath.lastIndexOf('/')
     const name = slash >= 0 ? relativePath.slice(slash + 1) : relativePath
-    const extension = path.extname(name)
-    const node: FileNode = { name, path: relativePath, kind: 'file' }
-    if (extension) node.extension = extension.slice(1).toLowerCase()
+    const node: FileNode = { name, path: relativePath, kind }
+    if (kind === 'file') {
+      const extension = path.extname(name)
+      if (extension) node.extension = extension.slice(1).toLowerCase()
+    }
     return node
   })
 
