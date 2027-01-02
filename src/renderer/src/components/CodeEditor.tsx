@@ -75,8 +75,25 @@ function themeExtension(dark: boolean): Extension {
         color: 'var(--ds-label-secondary)'
       },
       '.cm-activeLine': { backgroundColor: 'var(--ds-bg-layer-2)' },
-      '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
+      // The base theme paints the focused selection with a hardcoded colour
+      // through a much more specific selector, so match that specificity
+      // here and win by mount order.
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
         backgroundColor: 'var(--ds-brand-soft)'
+      },
+      '.cm-foldPlaceholder': {
+        backgroundColor: 'var(--ds-bg-layer-2)',
+        color: 'var(--ds-label-tertiary)'
+      },
+      '.cm-tooltip': {
+        backgroundColor: 'var(--ds-bg-layer-2)',
+        color: 'var(--ds-label-primary)'
+      },
+      '.cm-searchMatch': {
+        backgroundColor: 'var(--ds-brand-soft)'
+      },
+      '.cm-specialChar': {
+        color: 'var(--ds-label-tertiary)'
       },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--ds-label-primary)' },
       '.cm-placeholder': { color: 'var(--ds-label-caption)' },
