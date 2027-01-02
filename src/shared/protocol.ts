@@ -452,7 +452,11 @@ export interface FileReadRequest {
 export interface FileReadResult {
   /** True when the file could be read. */
   ok: boolean
-  /** The decoded file content, without a UTF-8 BOM. */
+  /**
+   * The decoded file content, without a UTF-8 BOM. For a file that is not
+   * valid UTF-8 it is a lossy decoding for display only: the write path
+   * refuses such a file, so it never reaches the disk.
+   */
   text?: string
   /** Size on disk, in bytes. */
   size?: number

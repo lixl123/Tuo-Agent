@@ -132,7 +132,7 @@
   min-width: 0;
 }
 
-.doc-conflict-button {
+.doc-bar-button {
   flex: none;
   padding: 2px 8px;
   border: 0.5px solid var(--ds-button-border);
@@ -145,7 +145,7 @@
   white-space: nowrap;
 }
 
-.doc-conflict-button:hover {
+.doc-bar-button:hover {
   background: var(--ds-button-surface-hover);
   color: var(--ds-label-primary);
 }
@@ -154,6 +154,29 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+}
+
+/* A bar above the body: a notice, or a way out when the file cannot be
+   saved. */
+.doc-notice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 0.5px solid var(--ds-border-l2);
+  background: var(--ds-bg-layer-1);
+  color: var(--ds-label-secondary);
+  font-size: 12px;
+}
+
+.doc-notice-error {
+  color: var(--ds-danger-fg);
+}
+
+.doc-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .doc-placeholder,

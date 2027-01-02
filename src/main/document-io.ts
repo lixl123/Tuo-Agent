@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
+import type { Stats } from 'node:fs'
 import path from 'node:path'
 import type {
   FileImageResult,
@@ -43,9 +44,34 @@ function detectEol(text: string): '\n' | '\r\n' {
 }
 
 /**
+ * Read a file together with the metadata of the bytes that were read.
+ *
+ * The metadata is taken after the read, so the mtime and the size belong to
+ * the content that is returned. A file that is rewritten while it is being
+ * read is read again; one that never settles is opened with the last read.
+ */
+async function readWithStats(
+  absolute: string,
+  first: Stats
+): Promise<{ buffer: Buffer; stats: Stats }> {
+  let stats = first
+  let buffer = await fs.readFile(absolute)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const after = await fs.stat(absolute)
+    const settled = after.size === stats.size && after.mtimeMs === stats.mtimeMs
+    stats = after
+    if (settled) break
+    buffer = await fs.readFile(absolute)
+  }
+  return { buffer, stats }
+}
+
+/**
  * Read a text file inside a project root. The BOM and the dominant line
  * ending are reported so a later write can restore them. Files that are too
- * large or not valid UTF-8 are reported without their content.
+ * large are reported without their content. A file that is not valid UTF-8
+ * is reported as such, with a lossy decoding that is only meant for display:
+ * the write path refuses such a file, so the decoding never reaches the disk.
  */
 export async function readProjectDocument(
   root: string,
@@ -64,23 +90,27 @@ export async function readProjectDocument(
     return { ok: false, error: 'not_directory' }
   }
 
-  let stats
+  let first: Stats
   try {
-    stats = await fs.stat(absolute)
+    first = await fs.stat(absolute)
+  } catch (error) {
+    return { ok: false, error: fileErrorCode(error) }
+  }
+  if (first.size > MAX_DOCUMENT_BYTES) {
+    return { ok: true, size: first.size, tooLarge: true }
+  }
+
+  let buffer: Buffer
+  let stats: Stats
+  try {
+    const read = await readWithStats(absolute, first)
+    buffer = read.buffer
+    stats = read.stats
   } catch (error) {
     return { ok: false, error: fileErrorCode(error) }
   }
   const size = stats.size
-  if (size > MAX_DOCUMENT_BYTES) {
-    return { ok: true, size, tooLarge: true }
-  }
-
-  let buffer: Buffer
-  try {
-    buffer = await fs.readFile(absolute)
-  } catch (error) {
-    return { ok: false, error: fileErrorCode(error) }
-  }
+  const modifiedAt = normalizeMtime(stats.mtimeMs)
 
   // The file may have grown between the stat and the read, so the size limit
   // is checked again on what was really read.
@@ -95,14 +125,23 @@ export async function readProjectDocument(
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(body)
   } catch {
-    return { ok: true, size, notUtf8: true }
+    // Not valid UTF-8: the file is opened read-only. The replacement
+    // characters of this decoding must never be written back, which the
+    // write path enforces by refusing the file.
+    return {
+      ok: true,
+      text: new TextDecoder('utf-8').decode(body),
+      size,
+      modifiedAt,
+      notUtf8: true
+    }
   }
 
   return {
     ok: true,
     text,
     size,
-    modifiedAt: normalizeMtime(stats.mtimeMs),
+    modifiedAt,
     bom,
     eol: detectEol(text)
   }
@@ -110,9 +149,10 @@ export async function readProjectDocument(
 
 /**
  * Write a text file inside a project root. The write is refused when the
- * file changed on disk since the editor read it, and it keeps the original
- * permission bits. The content is written through a temporary file in the
- * same folder, so the rename that replaces the original is atomic.
+ * file changed on disk since the editor read it, and when the file on disk
+ * is not valid UTF-8. It keeps the original permission bits. The content is
+ * written through a temporary file in the same folder, so the rename that
+ * replaces the original is atomic.
  */
 export async function writeProjectDocument(
   root: string,
@@ -131,9 +171,28 @@ export async function writeProjectDocument(
     return { ok: false, error: 'not_directory' }
   }
 
-  let stats
+  let first: Stats
   try {
-    stats = await fs.stat(absolute)
+    first = await fs.stat(absolute)
+  } catch (error) {
+    return { ok: false, error: fileErrorCode(error) }
+  }
+  // The document view never opens a file this large, so a write to one can
+  // only come from somewhere else: it is refused instead of read any further.
+  if (first.size > MAX_DOCUMENT_BYTES) {
+    return { ok: false, error: 'unreadable' }
+  }
+
+  // The file is read before it is replaced, so that a file whose bytes are
+  // not valid UTF-8 can be refused: the lossy decoding the read path hands
+  // out for display must never be written back. The conflict checks run on
+  // the metadata of the bytes that were read.
+  let current: Buffer
+  let stats: Stats
+  try {
+    const read = await readWithStats(absolute, first)
+    current = read.buffer
+    stats = read.stats
   } catch (error) {
     return { ok: false, error: fileErrorCode(error) }
   }
@@ -148,6 +207,12 @@ export async function writeProjectDocument(
     return { ok: false, conflict: true }
   }
 
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(current)
+  } catch {
+    return { ok: false, error: 'unreadable' }
+  }
+
   const eol = request.eol ?? '\n'
   const body = request.text.replace(/\r\n/g, '\n').replace(/\n/g, eol)
   const content = request.bom ? UTF8_BOM_TEXT + body : body
@@ -157,24 +222,23 @@ export async function writeProjectDocument(
   // The temporary name carries a random suffix, so it never overwrites a file
   // the project happens to own and two concurrent writes never share a path.
   const temporary = path.join(directory, `.${path.basename(absolute)}.tuo-tmp-${randomUUID()}`)
+  let written: Stats
   try {
     await fs.writeFile(temporary, content, { mode })
     // `writeFile` masks the mode with the umask, so the original bits are
     // restored explicitly.
     await fs.chmod(temporary, mode)
+    // The metadata is read from the temporary file, before the rename: a
+    // rename keeps the mtime and the size of the file it moves, so these are
+    // the values the replaced file has. A stat that fails here happens
+    // before anything was replaced, and the write is reported as failed.
+    written = await fs.stat(temporary)
     await fs.rename(temporary, absolute)
   } catch (error) {
     await fs.unlink(temporary).catch(() => undefined)
     return { ok: false, error: fileErrorCode(error) }
   }
-
-  let updated
-  try {
-    updated = await fs.stat(absolute)
-  } catch (error) {
-    return { ok: false, error: fileErrorCode(error) }
-  }
-  return { ok: true, modifiedAt: normalizeMtime(updated.mtimeMs), size: updated.size }
+  return { ok: true, modifiedAt: normalizeMtime(written.mtimeMs), size: written.size }
 }
 
 /**

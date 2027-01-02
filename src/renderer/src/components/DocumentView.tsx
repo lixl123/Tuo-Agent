@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import type { FileErrorCode } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
-import { documentSaveReducer, hasPendingChanges } from '../document-autosave.js'
+import { documentSaveReducer, hasPendingChanges, writeExpectations } from '../document-autosave.js'
 import type { DocumentSaveState } from '../document-autosave.js'
 import { renderMarkdown } from '../markdown-renderer.js'
 import { editorLanguageFor, isMarkdownExtension } from '../document-format.js'
@@ -11,6 +12,8 @@ import './DocumentView.css'
 
 /** How long the editor waits before an edit is written back to disk. */
 const SAVE_DEBOUNCE_MS = 500
+/** How long a link that could not be opened stays on screen. */
+const LINK_NOTICE_MS = 4000
 
 export interface DocumentViewProps {
   projectId: string
@@ -32,7 +35,7 @@ type LoadState =
   | { status: 'ready' }
   | { status: 'tooLarge' }
   | { status: 'notUtf8' }
-  | { status: 'error' }
+  | { status: 'error'; code?: FileErrorCode }
 
 /** What the body of the pane shows. */
 type ViewMode = 'rendered' | 'source'
@@ -78,6 +81,12 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   const [state, dispatch] = useReducer(documentSaveReducer, INITIAL_STATE)
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
   const [mode, setMode] = useState<ViewMode>('rendered')
+  /** The lossy decoding of a file that is not valid UTF-8, shown read-only. */
+  const [readOnlyText, setReadOnlyText] = useState('')
+  /** True when going back was refused because the pending edit is not on disk. */
+  const [closeFailed, setCloseFailed] = useState(false)
+  /** What a click on a link that cannot be opened says, and which click it was. */
+  const [linkNotice, setLinkNotice] = useState<{ text: string; seq: number } | null>(null)
 
   // The latest save state, readable from callbacks that must not be rebuilt
   // on every keystroke.
@@ -94,6 +103,10 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   const writePromiseRef = useRef<Promise<void>>(Promise.resolve())
   // The latest flush, so the unmount cleanup can reach it.
   const flushRef = useRef<(() => Promise<void>) | null>(null)
+  // Set once the user discards the pending edit: nothing may reach the disk
+  // after that, neither from the unmount flush nor from the debounce timer.
+  const discardedRef = useRef(false)
+  const linkSeqRef = useRef(0)
   // Bumped when the document changes, so a read that is still in flight for
   // an older document is dropped.
   const readGenerationRef = useRef(0)
@@ -112,7 +125,7 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
         const result = await window.agent.readProjectFile({ projectId, path })
         if (generation !== readGenerationRef.current || !mountedRef.current) return
         if (!result.ok) {
-          setLoad({ status: 'error' })
+          setLoad({ status: 'error', code: result.error })
           return
         }
         if (result.tooLarge) {
@@ -120,6 +133,9 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
           return
         }
         if (result.notUtf8) {
+          // The text is a lossy decoding for display: it is shown read-only,
+          // and the main process refuses to write such a file.
+          setReadOnlyText(typeof result.text === 'string' ? result.text : '')
           setLoad({ status: 'notUtf8' })
           return
         }
@@ -141,7 +157,15 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
             eol: result.eol ?? '\n'
           })
         } else {
-          dispatch({ type: 'reloaded', text, baseline: text, modifiedAt, size })
+          dispatch({
+            type: 'reloaded',
+            text,
+            baseline: text,
+            modifiedAt,
+            size,
+            bom: result.bom ?? false,
+            eol: result.eol ?? '\n'
+          })
         }
         setLoad({ status: 'ready' })
       } catch {
@@ -164,8 +188,7 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
         projectId,
         path,
         text,
-        expectedModifiedAt: force ? undefined : current.modifiedAt || undefined,
-        expectedSize: force ? undefined : current.size || undefined,
+        ...writeExpectations(current, force),
         bom: current.bom,
         eol: current.eol
       }
@@ -211,6 +234,7 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
    */
   const startSave = useCallback(
     (text: string, options?: { force?: boolean }): Promise<void> => {
+      if (discardedRef.current) return Promise.resolve()
       // An overwrite stays an overwrite, even when a newer text replaces the
       // request it left behind.
       const force = options?.force === true || requestedRef.current?.force === true
@@ -242,6 +266,7 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
 
   /** Write the pending text to disk right away. */
   const flush = useCallback(async (): Promise<void> => {
+    if (discardedRef.current) return
     const current = stateRef.current
     if (!hasPendingChanges(current)) return
     requestedRef.current = {
@@ -294,13 +319,45 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
     dispatch({ type: 'edited', text })
   }, [])
 
+  // A read-only editor never changes its text, so there is nothing to save.
+  const ignoreChange = useCallback((): void => {}, [])
+
   const handleBack = useCallback(async (): Promise<void> => {
     await flushRef.current?.()
     // A write that was refused or failed leaves the edit on screen: the
-    // user has to see it before the document is closed.
-    if (hasPendingChanges(stateRef.current)) return
+    // user has to see it before the document is closed, and is told why the
+    // document stays open.
+    if (hasPendingChanges(stateRef.current)) {
+      setCloseFailed(true)
+      return
+    }
     onBack()
   }, [onBack])
+
+  /** Drop the pending edit and go back to the file tree. */
+  const handleDiscard = useCallback((): void => {
+    // A write that is already in flight is the last one; the unmount flush
+    // and the debounce timer stop at the flag.
+    discardedRef.current = true
+    requestedRef.current = null
+    onBack()
+  }, [onBack])
+
+  // The way back is open again once the document matches the disk.
+  useEffect(() => {
+    if (state.status === 'saved' || state.status === 'idle') setCloseFailed(false)
+  }, [state.status])
+
+  const showLinkNotice = useCallback((text: string): void => {
+    linkSeqRef.current += 1
+    setLinkNotice({ text, seq: linkSeqRef.current })
+  }, [])
+
+  useEffect(() => {
+    if (!linkNotice) return
+    const timer = window.setTimeout(() => setLinkNotice(null), LINK_NOTICE_MS)
+    return () => window.clearTimeout(timer)
+  }, [linkNotice])
 
   const handleReload = useCallback((): void => {
     void readDocument('reloaded')
@@ -356,26 +413,34 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
   }, [renderedHtml, projectId, directory, t])
 
   /** Open a link in the system browser, but never in the app window. */
-  const handleRenderedClick = useCallback((event: React.MouseEvent<HTMLDivElement>): void => {
-    const target = event.target
-    if (!(target instanceof Element)) return
-    const anchor = target.closest('a')
-    if (!anchor) return
-    const href = anchor.getAttribute('href')
-    if (!href) return
-    // The click must never navigate the app window.
-    event.preventDefault()
-    let url: URL
-    try {
-      url = new URL(href)
-    } catch {
-      return
-    }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'mailto:') {
-      return
-    }
-    window.open(url.href, '_blank')
-  }, [])
+  const handleRenderedClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>): void => {
+      const target = event.target
+      if (!(target instanceof Element)) return
+      const anchor = target.closest('a')
+      if (!anchor) return
+      const href = anchor.getAttribute('href')
+      if (!href) return
+      // The click must never navigate the app window.
+      event.preventDefault()
+      let url: URL
+      try {
+        url = new URL(href)
+      } catch {
+        // A relative link, or a malformed one: there is nothing to open,
+        // but the click must not pass without a word.
+        showLinkNotice(t('doc.linkBlocked'))
+        return
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'mailto:') {
+        showLinkNotice(t('doc.linkBlocked'))
+        return
+      }
+      setLinkNotice(null)
+      window.open(url.href, '_blank')
+    },
+    [showLinkNotice, t]
+  )
 
   // The save status is only meaningful once the document is open.
   const statusText = load.status === 'ready' ? statusLabel(state.status, t) : ''
@@ -389,10 +454,14 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
       return <div className="doc-too-large">{t('doc.tooLarge')}</div>
     }
     if (load.status === 'notUtf8') {
-      return <div className="doc-error">{t('doc.notUtf8')}</div>
+      return (
+        <div className="doc-source">
+          <CodeEditor value={readOnlyText} language={language} onChange={ignoreChange} readOnly />
+        </div>
+      )
     }
     if (load.status === 'error') {
-      return <div className="doc-error">{t('doc.binary')}</div>
+      return <div className="doc-error">{t(`error.${load.code ?? 'unreadable'}`)}</div>
     }
     if (!isMarkdown || mode === 'source') {
       return (
@@ -443,7 +512,7 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
           ) : null}
         </div>
         <div className="doc-head-actions">
-          {isMarkdown ? (
+          {isMarkdown && load.status !== 'notUtf8' ? (
             <div className="doc-mode-toggle" role="group">
               <button
                 type="button"
@@ -475,12 +544,31 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
       {state.status === 'conflict' ? (
         <div className="doc-conflict">
           <span className="doc-conflict-text">{t('doc.conflict')}</span>
-          <button type="button" className="doc-conflict-button" onClick={handleReload}>
+          <button type="button" className="doc-bar-button" onClick={handleReload}>
             {t('doc.reload')}
           </button>
-          <button type="button" className="doc-conflict-button" onClick={handleOverwrite}>
+          <button type="button" className="doc-bar-button" onClick={handleOverwrite}>
             {t('doc.overwrite')}
           </button>
+        </div>
+      ) : null}
+
+      {closeFailed ? (
+        <div className="doc-notice doc-notice-error" role="alert">
+          <span className="doc-notice-text">{t('doc.closeFailed')}</span>
+          <button type="button" className="doc-bar-button" onClick={handleDiscard}>
+            {t('doc.discard')}
+          </button>
+        </div>
+      ) : null}
+
+      {load.status === 'notUtf8' ? (
+        <div className="doc-notice">{t('doc.notUtf8')}</div>
+      ) : null}
+
+      {linkNotice ? (
+        <div className="doc-notice" role="status">
+          <span className="doc-notice-text">{linkNotice.text}</span>
         </div>
       ) : null}
 
