@@ -29,7 +29,12 @@ renderer.renderer.rules.paragraph_close = (tokens, idx) =>
 
 renderer.renderer.rules.bullet_list_open = () => '<ul class="md-list">\n'
 
-renderer.renderer.rules.ordered_list_open = () => '<ol class="md-list">\n'
+// The start number of a list that does not begin at 1 (`5. five`) is kept:
+// dropping it would renumber the list from 1.
+renderer.renderer.rules.ordered_list_open = (tokens, idx) => {
+  const start = tokens[idx].attrGet('start')
+  return `<ol class="md-list"${start === null ? '' : ` start="${escapeHtml(String(start))}"`}>\n`
+}
 
 renderer.renderer.rules.code_inline = (tokens, idx) =>
   `<code class="md-inline-code">${escapeHtml(tokens[idx].content)}</code>`

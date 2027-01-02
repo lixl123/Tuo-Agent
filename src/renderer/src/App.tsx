@@ -64,6 +64,13 @@ export default function App(): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [filePaneOpen, setFilePaneOpen] = useState(true)
   const [fileWidth, setFileWidth] = useState(() => readStoredFileWidth(FILE_PANE_MAX_TREE))
+  // The width of the pane as it is right now, readable from the mode effect
+  // without making that effect depend on every drag.
+  const fileWidthRef = useRef(fileWidth)
+  fileWidthRef.current = fileWidth
+  // The width the file tree had when a document was opened, restored when
+  // the document closes. Null while the pane shows the tree.
+  const treeWidthRef = useRef<number | null>(null)
   /** Whether the file pane shows the file tree or an open document. */
   const [filePaneMode, setFilePaneMode] = useState<'tree' | 'document'>('tree')
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -111,13 +118,24 @@ export default function App(): React.JSX.Element {
   }, [fileWidth])
 
   // A document needs more room than the file tree: the pane widens when a
-  // document opens and falls back to the tree limit when it closes.
+  // document opens, and gets the width the tree had back when it closes —
+  // clamped to what the tree allows. Capping the document width instead
+  // would turn a 280-pixel tree into a 480-pixel one for good.
   useEffect(() => {
     if (filePaneMode === 'document') {
+      // Remembered once: a second document must not overwrite the width
+      // the tree had.
+      if (treeWidthRef.current === null) treeWidthRef.current = fileWidthRef.current
       setFileWidth((width) =>
         Math.min(FILE_PANE_MAX_DOCUMENT, Math.max(width, FILE_PANE_DOCUMENT_MIN))
       )
+    } else if (treeWidthRef.current !== null) {
+      const remembered = treeWidthRef.current
+      treeWidthRef.current = null
+      setFileWidth(Math.min(remembered, FILE_PANE_MAX_TREE))
     } else {
+      // The pane never showed a document: it only has to respect the tree
+      // limit, which a stored width above it could exceed.
       setFileWidth((width) => Math.min(width, FILE_PANE_MAX_TREE))
     }
   }, [filePaneMode])
