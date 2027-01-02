@@ -111,6 +111,7 @@ async function main() {
     const {
       DOCUMENT_EXTENSIONS,
       isDocumentExtension,
+      isDocumentFile,
       isMarkdownExtension,
       editorLanguageFor
     } = format
@@ -126,12 +127,34 @@ async function main() {
       'the document extension list covers markdown and toml'
     )
     check(
+      DOCUMENT_EXTENSIONS.includes('js') &&
+        DOCUMENT_EXTENSIONS.includes('mjs') &&
+        DOCUMENT_EXTENSIONS.includes('sql') &&
+        DOCUMENT_EXTENSIONS.includes('ts') &&
+        DOCUMENT_EXTENSIONS.includes('java') &&
+        DOCUMENT_EXTENSIONS.includes('py') &&
+        DOCUMENT_EXTENSIONS.includes('sh'),
+      'the document extension list covers source code files too'
+    )
+    check(
       isDocumentExtension('md') && isDocumentExtension('MD'),
       'markdown extensions are recognised case-insensitively'
     )
     check(
-      !isDocumentExtension('ts') && !isDocumentExtension(''),
-      'source files are not document extensions'
+      isDocumentExtension('js') && isDocumentExtension('mjs') && isDocumentExtension('SQL'),
+      'script and sql extensions open in the document view'
+    )
+    check(
+      !isDocumentExtension('png') && !isDocumentExtension('zip') && !isDocumentExtension(''),
+      'images, archives and unknown extensions are not document extensions'
+    )
+    check(
+      isDocumentFile('Dockerfile', '') && isDocumentFile('Makefile', '') && isDocumentFile('.env', ''),
+      'extensionless text files are recognised by name'
+    )
+    check(
+      !isDocumentFile('photo.png', 'png') && !isDocumentFile('archive.zip', 'zip'),
+      'binary files stay out of the document view'
     )
     check(
       isMarkdownExtension('md') && isMarkdownExtension('markdown'),
@@ -143,6 +166,19 @@ async function main() {
       editorLanguageFor('yml') === 'yaml' && editorLanguageFor('yaml') === 'yaml',
       'yaml files use the yaml language'
     )
+    check(
+      editorLanguageFor('js') === 'javascript' && editorLanguageFor('mjs') === 'javascript',
+      'javascript files use the javascript language'
+    )
+    check(
+      editorLanguageFor('ts') === 'typescript' && editorLanguageFor('tsx') === 'tsx',
+      'typescript files use the typescript language'
+    )
+    check(
+      editorLanguageFor('html') === 'html' && editorLanguageFor('css') === 'css',
+      'html and css files use their own languages'
+    )
+    check(editorLanguageFor('sql') === 'sql', 'sql files use the sql language')
     check(
       editorLanguageFor('toml') === 'text' && editorLanguageFor('txt') === 'text',
       'toml and txt fall back to plain text'

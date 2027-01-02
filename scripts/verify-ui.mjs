@@ -68,6 +68,21 @@ fs.writeFileSync(path.join(alpha, 'docs', 'scratch.txt'), 'scratch\n')
 const diagramBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])
 const diagramDataUrl = diagramBytes.toString('base64')
 fs.writeFileSync(path.join(alpha, 'docs', 'diagram.png'), diagramBytes)
+// A binary file in the project root: double clicking it hands it to the OS
+// default application (it is not a text document), and a SQL file, so the
+// smoke test can open a code file in the document view.
+fs.writeFileSync(path.join(alpha, 'logo.png'), diagramBytes)
+fs.writeFileSync(path.join(alpha, 'src', 'query.sql'), 'select 1 from dual;\n')
+// A JSON file tall enough to be higher than the window: the editor has to
+// scroll inside the document body instead of taking height from the strip.
+fs.writeFileSync(
+  path.join(alpha, 'src', 'big.json'),
+  JSON.stringify(
+    { items: Array.from({ length: 400 }, (_, i) => ({ index: i, label: `item-${i}` })) },
+    null,
+    2
+  ) + '\n'
+)
 fs.writeFileSync(path.join(alpha, '.git', 'config'), 'hidden')
 fs.writeFileSync(path.join(alpha, 'node_modules', 'pkg', 'index.js'), 'hidden')
 
@@ -346,7 +361,6 @@ async function main() {
   await waitFor(() => cdp.eval(`!!document.querySelector('.composer-card') && document.querySelector('.file-pane-project')?.textContent === 'alpha'`), 'chat view')
   await waitFor(() => cdp.eval(`document.querySelectorAll('.file-row').length > 0`), 'file tree loaded')
   const chatState = await cdp.eval(`({
-    strip: document.querySelector('.top-strip-path')?.textContent ?? '',
     fileRows: [...document.querySelectorAll('.file-row')].map((e) => e.textContent),
     fileNames: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
     rowKinds: [...document.querySelectorAll('.file-row')].map((e) => (e.classList.contains('file-row-dir') ? 'dir' : 'file')),
@@ -354,7 +368,20 @@ async function main() {
     hero: !!document.querySelector('.hero'),
     sessionSelected: document.querySelectorAll('.session-row.selected').length
   })`)
-  check(chatState.strip.includes('alpha'), 'top strip shows the active session and project path')
+  const stripState = await cdp.eval(`({
+    dot: !!document.querySelector('.status-dot'),
+    title: !!document.querySelector('.top-strip-title'),
+    path: !!document.querySelector('.top-strip-path'),
+    tabs: [...document.querySelectorAll('.doc-tab')].map((tab) => tab.querySelector('.doc-tab-name')?.textContent ?? '')
+  })`)
+  check(
+    !stripState.dot && !stripState.title && !stripState.path,
+    'the top strip shows no status dot, status title or project path'
+  )
+  check(
+    stripState.tabs.length === 1 && stripState.tabs[0] === 'New conversation',
+    `the top strip shows the conversation tab before any document is opened (${stripState.tabs.join(', ')})`
+  )
   check(chatState.sessionSelected === 1, 'sidebar highlights the active conversation')
   check(chatState.fileNames.includes('src') && chatState.fileNames.includes('docs') && chatState.fileNames.includes('README.md'), 'file pane lists the project folder')
   check(!chatState.fileNames.includes('.git') && !chatState.fileNames.includes('node_modules'), 'file pane hides .git and node_modules')
@@ -452,9 +479,10 @@ async function main() {
 
   console.log('\nDouble click opens a file with the default app')
   // The main process logs the open target instead of launching an
-  // application (HR_DEBUG_FILE_ACTIONS=1), so the check is safe here.
+  // application (HR_DEBUG_FILE_ACTIONS=1), so the check is safe here. The
+  // file is a PNG: binary files are not documents and go to the OS.
   const appRowPoint = await cdp.eval(`(() => {
-    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('app.ts'))
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('logo.png'))
     const rect = row.getBoundingClientRect()
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
   })()`)
@@ -462,14 +490,14 @@ async function main() {
   const appOpened = await waitForLog('[file-action] open')
   check(appOpened, 'a double click asks the main process to open the file')
   check(
-    logs.includes(path.join(alpha, 'src', 'app.ts')),
-    `the double click targets the file that was clicked (${path.join(alpha, 'src', 'app.ts')})`
+    logs.includes(path.join(alpha, 'logo.png')),
+    `the double click targets the file that was clicked (${path.join(alpha, 'logo.png')})`
   )
 
   // A single click must not open anything.
   const openedBefore = (logs.match(/\[file-action\] open/g) ?? []).length
   const helperRowPoint = await cdp.eval(`(() => {
-    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('helper.ts'))
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('logo.png'))
     const rect = row.getBoundingClientRect()
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
   })()`)
@@ -494,11 +522,11 @@ async function main() {
   // The keyboard equivalent: Enter on a focused file row opens it once.
   const openedBeforeEnter = (logs.match(/\[file-action\] open/g) ?? []).length
   await cdp.eval(`(() => {
-    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('helper.ts'))
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('logo.png'))
     row.focus()
     row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   })()`)
-  const helperOpened = await waitForLog(path.join(alpha, 'src', 'utils', 'helper.ts'))
+  const helperOpened = await waitForLog(path.join(alpha, 'logo.png'))
   await sleep(300)
   const openedAfterEnter = (logs.match(/\[file-action\] open/g) ?? []).length
   check(helperOpened, 'Enter on a focused file row opens the file')
@@ -939,8 +967,16 @@ async function main() {
     }
     await waitFor(async () => (await editorText()).includes(marker), 'the typed text reaches the editor')
   }
-  /** The save status of the open document. */
-  const saveStatus = () => cdp.eval(`document.querySelector('.doc-status')?.textContent.trim() ?? ''`)
+  /** The save state of the open document, as the document view exposes it. */
+  const saveStatus = () =>
+    cdp.eval(`(() => {
+      const status = document.querySelector('.doc-view')?.dataset.status
+      if (status === 'idle' || status === 'saved') return 'Saved'
+      if (status === 'dirty' || status === 'conflict') return 'Unsaved changes'
+      if (status === 'saving') return 'Saving…'
+      if (status === 'error') return 'Could not save the file'
+      return ''
+    })()`)
   /** Wait until the document has been read: the status is only shown then. */
   const waitForLoaded = async () => {
     await waitFor(async () => (await saveStatus()) === 'Saved', 'the document is loaded')
@@ -963,12 +999,41 @@ async function main() {
       count: tabs.length,
       names: tabs.map((tab) => tab.querySelector('.doc-tab-name')?.textContent ?? ''),
       active: fileTab?.classList.contains('active') ?? false,
-      inCentre: !!document.querySelector('.center-document .doc-view')
+      inCentre: !!document.querySelector('.center-document .doc-view'),
+      inStrip: !!document.querySelector('.top-strip .doc-tabs')
     }
   })()`)
   check(tabState.count === 2, `the tab bar holds the conversation and the document (${tabState.count} tabs)`)
   check(tabState.active, 'the tab of the document that was opened is active')
   check(tabState.inCentre, 'the document opens in the centre column')
+  check(tabState.inStrip, 'the tab bar lives in the top strip, next to the sidebar toggle')
+  check(tabState.names[0] === 'New conversation', `the conversation tab carries the session name (${tabState.names[0]})`)
+  // The document actions leave out the open-with-default button and the saved label.
+  const stripActions = await cdp.eval(`(() => {
+    const actions = document.querySelector('.top-strip-actions')
+    const buttons = [...(actions?.querySelectorAll('button') ?? [])].map((b) => b.textContent.trim())
+    return { text: actions?.textContent ?? '', buttons }
+  })()`)
+  check(
+    !stripActions.buttons.some((label) => /Open with Default App/i.test(label)) &&
+      !/Saved/i.test(stripActions.text),
+    `the document actions carry no open-with-default button and no saved text (${stripActions.buttons.join(', ')})`
+  )
+  // The top strip stays one height on every tab: the document actions live in
+  // the strip itself instead of a header row of their own.
+  const stripHeightOnDocument = await cdp.eval(`document.querySelector('.top-strip')?.getBoundingClientRect().height ?? 0`)
+  const stripHeightOnChat = await (async () => {
+    await cdp.eval(`document.querySelector('.doc-tab-chat').click()`)
+    await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the chat tab shows the conversation')
+    const height = await cdp.eval(`document.querySelector('.top-strip')?.getBoundingClientRect().height ?? 0`)
+    await cdp.eval(`document.querySelector('.doc-tab-file .doc-tab-label').click()`)
+    await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document tab shows the document again')
+    return height
+  })()
+  check(
+    Math.abs(stripHeightOnDocument - stripHeightOnChat) < 0.5,
+    `the top strip keeps the same height when switching tabs (${stripHeightOnDocument} / ${stripHeightOnChat})`
+  )
   // The body of the document is rendered once the file has been read.
   await waitForLoaded()
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-rendered')`), 'the document is rendered')
@@ -1072,8 +1137,11 @@ async function main() {
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-conflict')`), 'the conflict banner is gone')
   await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
-  // The tab bar goes away with the last document.
-  await waitFor(() => cdp.eval(`!document.querySelector('.doc-tabs')`), 'the tab bar goes away')
+  // The document tab goes away, the conversation tab stays on the bar.
+  await waitFor(
+    () => cdp.eval(`document.querySelectorAll('.doc-tab-file').length === 0 && document.querySelectorAll('.doc-tab-chat').length === 1`),
+    'the document tab leaves the bar and the conversation tab stays'
+  )
   await openDocument('guide.md')
   await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view')`), 'the document opens again')
   await waitForLoaded()
@@ -1204,6 +1272,279 @@ async function main() {
   await closeTab()
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the missing document closes')
 
+  // Source code is text too: a `.ts` or `.sql` file opens in the document
+  // view and is edited there, not handed to the OS default application.
+  console.log('\nCode files in the document view')
+  const appPoint = await fileRowPoint('app.ts')
+  if (!appPoint) throw new Error('the file row app.ts is not listed')
+  await cdp.doubleClick(appPoint.x, appPoint.y)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view .cm-content')`), 'the typescript file opens in the document view')
+  const codeDocument = await cdp.eval(`({
+    tab: document.querySelector('.doc-tab-file.active .doc-tab-name')?.textContent ?? '',
+    text: document.querySelector('.cm-content')?.textContent ?? ''
+  })`)
+  check(codeDocument.tab === 'app.ts', `a source file opens behind its own tab (${codeDocument.tab})`)
+  check(
+    codeDocument.text.includes('export const answer = 42'),
+    'the source file opens in the editor'
+  )
+  await closeTab()
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the source file closes')
+
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('.file-row-file')].find((el) => el.textContent.includes('query.sql'))
+    if (!row) throw new Error('the file row query.sql is not listed')
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view .cm-content')`), 'the sql file opens in the document view')
+  const sqlDocument = await cdp.eval(`({
+    tab: document.querySelector('.doc-tab-file.active .doc-tab-name')?.textContent ?? '',
+    text: document.querySelector('.cm-content')?.textContent ?? ''
+  })`)
+  check(sqlDocument.tab === 'query.sql', `a sql file opens in the document view (${sqlDocument.tab})`)
+  check(sqlDocument.text.includes('select 1 from dual'), 'the sql file shows its text')
+  check(
+    !logs.includes(path.join(alpha, 'src', 'query.sql')),
+    'a code file is not handed to the OS default application'
+  )
+  await closeTab()
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the sql file closes')
+
+  // A tall json document must not squeeze the top strip: the editor scrolls
+  // inside the body and the tab bar keeps its height.
+  const bigJsonPoint = await fileRowPoint('big.json')
+  if (!bigJsonPoint) throw new Error('the file row big.json is not listed')
+  await cdp.doubleClick(bigJsonPoint.x, bigJsonPoint.y)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-view .cm-content')`), 'the big json opens in the document view')
+  await sleep(200)
+  const tallDocument = await cdp.eval(`(() => {
+    const strip = document.querySelector('.top-strip').getBoundingClientRect().height
+    const tabs = document.querySelector('.doc-tabs').getBoundingClientRect().height
+    const tab = document.querySelector('.doc-tab-file').getBoundingClientRect().height
+    const scroller = document.querySelector('.cm-scroller')
+    return {
+      strip,
+      tabs,
+      tab,
+      scrollable: scroller ? scroller.scrollHeight > scroller.clientHeight + 1 : false
+    }
+  })()`)
+  check(Math.abs(tallDocument.strip - 44) < 0.5, `a tall json keeps the top strip at 44px (${tallDocument.strip})`)
+  check(
+    Math.abs(tallDocument.tabs - 43.5) < 1 && Math.abs(tallDocument.tab - 43.5) < 1,
+    `the tabs keep their height on a tall json (${tallDocument.tabs} / ${tallDocument.tab})`
+  )
+  check(tallDocument.scrollable, 'the editor scrolls inside the document body')
+  await closeTab()
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the big json closes')
+
+  // Auto-save can be turned off in the editor settings: the document then
+  // keeps its edit until it is saved by hand — the save button, or Cmd/Ctrl+S.
+  console.log('\nManual save with auto-save off')
+  /** Open the editor category of the settings dialog. */
+  const openEditorSettings = async () => {
+    await cdp.eval(`document.querySelector('.sidebar-settings').click()`)
+    await waitFor(() => cdp.eval(`!!document.querySelector('.settings-dialog')`), 'settings dialog')
+    await cdp.eval(`(() => {
+      const item = [...document.querySelectorAll('.settings-nav-item')].find((el) => el.textContent.trim() === 'Editor')
+      if (!item) throw new Error('the settings dialog has no Editor category')
+      item.click()
+    })()`)
+    await waitFor(() => cdp.eval(`!!document.querySelector('.settings-pane-body .settings-switch-input')`), 'editor panel')
+  }
+  /** Flip the auto-save switch of the editor settings. */
+  const setAutoSave = async (enabled) => {
+    await openEditorSettings()
+    const checked = await cdp.eval(`document.querySelector('.settings-pane-body .settings-switch-input')?.checked ?? null`)
+    if (checked !== enabled) {
+      await cdp.eval(`document.querySelector('.settings-pane-body .settings-switch-input').click()`)
+    }
+    await cdp.eval(`document.querySelector('.settings-close').click()`)
+    await waitFor(() => cdp.eval(`!document.querySelector('.settings-dialog')`), 'settings dialog closed')
+  }
+  await openEditorSettings()
+  check(
+    (await cdp.eval(`document.querySelector('.settings-pane-body .settings-switch-input')?.checked ?? false`)) === true,
+    'auto-save is on by default'
+  )
+  await setAutoSave(false)
+  await openDocument('guide.md')
+  await waitForLoaded()
+  await clickMode('Edit')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.cm-content')`), 'the source editor is back')
+  await focusEditor()
+  await typeIntoEditor('manualsave')
+  await waitFor(async () => (await saveStatus()) === 'Unsaved changes', 'the document turns dirty')
+  await sleep(900)
+  check(
+    (await saveStatus()) === 'Unsaved changes',
+    'with auto-save off the edit is not written on its own'
+  )
+  check(
+    !fs.readFileSync(guidePath, 'utf8').includes('manualsave'),
+    'with auto-save off the file on disk is left alone'
+  )
+  const saveButton = await cdp.eval(`(() => {
+    const button = document.querySelector('.doc-save')
+    return { present: !!button, label: button?.textContent.trim() ?? '', disabled: button?.disabled ?? null }
+  })()`)
+  check(saveButton.present && !saveButton.disabled, `the manual save button is offered (${saveButton.label})`)
+  await cdp.eval(`document.querySelector('.doc-save').click()`)
+  await waitFor(async () => (await saveStatus()) === 'Saved', 'the save button writes the document')
+  check(
+    fs.readFileSync(guidePath, 'utf8').includes('manualsave'),
+    'the save button writes the edit to the file on disk'
+  )
+  await focusEditor()
+  await typeIntoEditor('shortcutmark')
+  await waitFor(async () => (await saveStatus()) === 'Unsaved changes', 'the document turns dirty again')
+  await cdp.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }))`)
+  await waitFor(async () => (await saveStatus()) === 'Saved', 'Cmd/Ctrl+S writes the document')
+  check(
+    fs.readFileSync(guidePath, 'utf8').includes('shortcutmark'),
+    'Cmd/Ctrl+S writes the edit to the file on disk'
+  )
+  await closeTab()
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the document closes')
+  await setAutoSave(true)
+  check(
+    (await cdp.eval(`localStorage.getItem('tuo-agent.editor-autosave')`)) === '1',
+    'the auto-save preference is stored'
+  )
+
+  // The tab bar ends with an icon-only "+" that opens a menu: a new
+  // conversation or a terminal shell in the project folder.
+  console.log('\nTabs: new conversation and terminal shell')
+  /** The centre of the "+" button of the tab bar. */
+  const addButtonPoint = () =>
+    cdp.eval(`(() => {
+      const button = document.querySelector('.doc-tab-add')
+      const rect = button.getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`)
+  /** Open the "+" menu and click one of its items. */
+  const pickAddItem = async (label) => {
+    const point = await addButtonPoint()
+    await cdp.click(point.x, point.y)
+    await waitFor(() => cdp.eval(`!!document.querySelector('.doc-tab-add-menu')`), 'the add menu opens')
+    await cdp.eval(`(() => {
+      const item = [...document.querySelectorAll('.doc-tab-add-item')].find((b) => new RegExp(${JSON.stringify(label)}, 'i').test(b.textContent))
+      if (!item) throw new Error('the add menu has no ' + ${JSON.stringify(label)})
+      item.click()
+    })()`)
+  }
+  const addButton = await cdp.eval(`(() => {
+    const button = document.querySelector('.doc-tab-add')
+    return { present: !!button, text: button?.textContent.trim() ?? '', label: button?.getAttribute('aria-label') ?? '' }
+  })()`)
+  check(
+    addButton.present && addButton.text === '',
+    `the tab bar ends with an icon-only add button (${addButton.label})`
+  )
+
+  const addPoint = await addButtonPoint()
+  await cdp.click(addPoint.x, addPoint.y)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-tab-add-menu')`), 'the add menu opens')
+  const addMenuItems = await cdp.eval(
+    `[...document.querySelectorAll('.doc-tab-add-item')].map((b) => b.textContent.trim())`
+  )
+  check(
+    addMenuItems.some((label) => /New conversation/i.test(label)) &&
+      addMenuItems.some((label) => /Terminal shell/i.test(label)),
+    `the add menu offers a new conversation and a terminal shell (${addMenuItems.join(', ')})`
+  )
+
+  // "New conversation" creates a session and brings the chat tab back.
+  const sessionIds = () =>
+    cdp.eval(`(async () => (await window.agent.getSnapshot()).sessions.map((s) => s.id))()`)
+  const sessionsBefore = await sessionIds()
+  await cdp.eval(`(() => {
+    const item = [...document.querySelectorAll('.doc-tab-add-item')].find((b) => /New conversation/i.test(b.textContent))
+    item.click()
+  })()`)
+  const createdSessionId = await waitFor(async () => {
+    const ids = await sessionIds()
+    return ids.find((id) => !sessionsBefore.includes(id)) ?? false
+  }, 'a new conversation is created')
+  await waitFor(
+    () => cdp.eval(`!document.querySelector('.doc-tab-add-menu') && !!document.querySelector('.doc-tab-chat.active')`),
+    'the new conversation is on screen in the chat tab'
+  )
+  check(Boolean(createdSessionId), 'the add menu opens a new conversation')
+  // The other checks count the sessions of the projects: drop the extra one.
+  await cdp.eval(`window.agent.deleteSession(${JSON.stringify(createdSessionId)})`)
+  await waitFor(async () => (await sessionIds()).length === sessionsBefore.length, 'the extra conversation is removed')
+
+  // "Terminal shell" opens a shell in the project folder behind a tab.
+  await pickAddItem('Terminal shell')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.terminal-pane:not([hidden]) .xterm')`), 'the terminal tab opens')
+  await sleep(600)
+  const terminalState = await cdp.eval(`({
+    active: document.querySelector('.doc-tab-terminal.active .doc-tab-name')?.textContent ?? '',
+    exit: document.querySelector('.terminal-pane:not([hidden])')?.getBoundingClientRect().height ?? 0,
+    prompt: document.querySelector('.xterm-rows')?.textContent ?? ''
+  })`)
+  check(terminalState.active.length > 0, `the terminal tab carries the shell name (${terminalState.active})`)
+  check(terminalState.exit > 200, `the terminal fills the centre column (${Math.round(terminalState.exit)}px)`)
+  check(
+    terminalState.prompt.includes(path.basename(alpha)),
+    'the shell starts in the project folder'
+  )
+
+  // Typing into the terminal runs a command and shows its output.
+  const terminalPoint = await cdp.eval(`(() => {
+    const rect = document.querySelector('.terminal-pane:not([hidden])').getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + 80 }
+  })()`)
+  await cdp.click(terminalPoint.x, terminalPoint.y)
+  await cdp.typeText('echo TERMINAL_SMOKE')
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+    text: '\r'
+  })
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13
+  })
+  await waitFor(
+    () => cdp.eval(`(document.querySelector('.xterm-rows')?.textContent ?? '').includes('TERMINAL_SMOKE')`),
+    'the terminal shows the output of the command'
+  )
+  check(true, 'a command typed into the terminal runs and prints its output')
+
+  // Switching to another tab hides the terminal but keeps the shell alive.
+  await cdp.eval(`document.querySelector('.doc-tab-chat').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.terminal-pane:not([hidden])')`), 'the terminal tab is hidden')
+  const hiddenTerminal = await cdp.eval(`(() => {
+    const pane = document.querySelector('.terminal-pane')
+    return { present: !!pane, hidden: pane?.hasAttribute('hidden') ?? false, rows: document.querySelector('.xterm-rows')?.textContent ?? '' }
+  })()`)
+  check(
+    hiddenTerminal.present && hiddenTerminal.hidden && hiddenTerminal.rows.includes('TERMINAL_SMOKE'),
+    'the shell keeps running while its tab is hidden'
+  )
+  await cdp.eval(`document.querySelector('.doc-tab-terminal .doc-tab-label').click()`)
+  await waitFor(() => cdp.eval(`!!document.querySelector('.terminal-pane:not([hidden]) .xterm')`), 'the terminal tab is back')
+  check(
+    (await cdp.eval(`document.querySelector('.xterm-rows')?.textContent ?? ''`)).includes('TERMINAL_SMOKE'),
+    'the terminal history survives the tab switch'
+  )
+
+  // Closing the tab stops the shell and drops the pane.
+  await cdp.eval(`document.querySelector('.doc-tab-terminal.active .doc-tab-close').click()`)
+  await waitFor(
+    () => cdp.eval(`!document.querySelector('.terminal-pane') && !!document.querySelector('.doc-tab-chat.active')`),
+    'closing the terminal tab drops the shell'
+  )
+  check(true, 'closing the terminal tab stops the shell')
+
   console.log('\nSecond project and session switching')
   await cdp.eval(`window.agent.addProject(${JSON.stringify(beta)})`)
   await waitFor(
@@ -1279,8 +1620,7 @@ async function main() {
   )
   const sessionState = await cdp.eval(`({
     titles: [...document.querySelectorAll('.session-title')].map((e) => e.textContent),
-    selected: [...document.querySelectorAll('.session-row.selected .session-title')].map((e) => e.textContent),
-    strip: document.querySelector('.top-strip-path')?.textContent ?? ''
+    selected: [...document.querySelectorAll('.session-row.selected .session-title')].map((e) => e.textContent)
   })`)
   check(sessionState.titles.filter((t) => t === 'New conversation').length === 3, 'a project can hold multiple conversations')
   const snapshotAfterSession = await cdp.eval(`(async () => {
@@ -1315,13 +1655,23 @@ async function main() {
     await cdp.eval(`[...document.querySelectorAll('.session-title')].some((e) => e.textContent === 'Renamed chat')`),
     'inline rename updates the sidebar'
   )
+  check(
+    (await cdp.eval(`document.querySelector('.doc-tab-chat .doc-tab-name')?.textContent ?? ''`)) === 'Renamed chat',
+    'the conversation tab follows the renamed session'
+  )
 
   console.log('\nSettings dialog regression check')
   await cdp.eval(`document.querySelector('.sidebar-settings').click()`)
   await waitFor(() => cdp.eval(`!!document.querySelector('.settings-dialog')`), 'settings dialog')
   const settingsText = await cdp.eval(`document.querySelector('.settings-dialog')?.innerText ?? ''`)
-  check(/General/.test(settingsText) && /Appearance/.test(settingsText) && /Model/.test(settingsText), 'settings dialog keeps its three tabs')
-  await cdp.eval(`document.querySelectorAll('.settings-nav-item')[2].click()`)
+  check(
+    /General/.test(settingsText) && /Appearance/.test(settingsText) && /Editor/.test(settingsText) && /Model/.test(settingsText),
+    'settings dialog keeps its four categories'
+  )
+  await cdp.eval(`(() => {
+    const item = [...document.querySelectorAll('.settings-nav-item')].find((el) => el.textContent.trim() === 'Model')
+    item.click()
+  })()`)
   await waitFor(() => cdp.eval(`!!document.querySelector('.settings-custom-provider, .settings-state')`), 'model panel')
   const modelText = await cdp.eval(`document.querySelector('.settings-pane-body')?.innerText ?? ''`)
   check(/My models/.test(modelText) && /Add model/.test(modelText), 'model panel renders user-added models section')
@@ -1342,13 +1692,13 @@ async function main() {
     sessions: [...document.querySelectorAll('.session-title')].map((e) => e.textContent),
     activeTitle: document.querySelector('.session-row.selected .session-title')?.textContent ?? '',
     files: [...document.querySelectorAll('.file-name')].map((e) => e.textContent),
-    strip: document.querySelector('.top-strip-path')?.textContent ?? ''
+    project: document.querySelector('.file-pane-project')?.textContent ?? ''
   })`)
   check(reloaded.projects.includes('alpha') && reloaded.projects.includes('beta'), 'reload restores both projects')
   check(reloaded.sessions.includes('Renamed chat'), 'reload restores conversation titles')
   check(reloaded.activeTitle === 'Renamed chat', 'reload restores the selected conversation')
   check(reloaded.files.includes('README.md'), 'reload refreshes the file pane for the active project')
-  check(reloaded.strip.includes('alpha'), 'reload restores the active project path')
+  check(reloaded.project === 'alpha', 'reload restores the active project')
 
   console.log('\nNarrow window layout')
   await cdp.send('Emulation.setDeviceMetricsOverride', {

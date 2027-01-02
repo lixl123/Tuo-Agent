@@ -456,7 +456,9 @@ button {
 
 .strip-toggle,
 .strip-button,
-.file-pane-actions {
+.file-pane-actions,
+.doc-tabs,
+.top-strip-actions {
   -webkit-app-region: no-drag;
 }
 
@@ -613,33 +615,37 @@ button {
 
 .top-strip {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: stretch;
+  gap: 10px;
+  /* The strip never grows or shrinks: a tall document must not take height
+     away from it. `flex: none` also keeps the tab bar at one height. */
+  flex: none;
   height: 44px;
   /* The sidebar toggle sits at the left edge, next to the divider. */
   padding: 0 16px 0 10px;
   border-bottom: 0.5px solid var(--ds-border-l1);
 }
 
-.top-strip-left {
+/* The toggle, the document actions and the button on the right keep their
+   own height inside the stretched strip; the tab bar takes the whole height. */
+.top-strip > .strip-toggle,
+.top-strip > .top-strip-actions,
+.top-strip > .top-strip-right {
+  align-self: center;
+}
+
+/* The actions of the active document: drawn into the strip by the document
+   view, so the strip has the same height on every tab. */
+.top-strip-actions {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  flex: 1;
 }
 
-.top-strip-title {
-  font-size: 13px;
-  font-weight: var(--ds-weight-medium);
-  color: var(--ds-label-secondary);
-  white-space: nowrap;
-}
-
-.top-strip-path {
-  color: var(--ds-label-caption);
-  font-size: 12px;
-  font-weight: var(--ds-weight-medium);
+.top-strip-actions:empty {
+  display: none;
 }
 
 .top-strip-right {
@@ -647,33 +653,7 @@ button {
   align-items: center;
   gap: 8px;
   flex: none;
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--ds-label-caption);
-  flex: none;
-}
-
-.status-dot.ready {
-  background: var(--ds-green-400);
-}
-
-.status-dot.running {
-  background: var(--ds-brand);
-  animation: pulse 1.4s infinite var(--ds-ease);
-}
-
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
+  margin-left: auto;
 }
 
 /* --- chat --------------------------------------------------------- */

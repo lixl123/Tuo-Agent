@@ -43,6 +43,27 @@ binary is not downloaded. After `npm install`, run:
 
 ```bash
 node node_modules/electron/install.js
+chmod +x node_modules/node-pty/prebuilds/*/spawn-helper
+```
+
+The `node-pty` package ships its prebuilt pty binary, but the skipped postinstall also leaves
+`spawn-helper` without the executable bit; without it opening a terminal fails with
+`posix_spawnp failed`. Re-run the `chmod` after a fresh install and before packaging.
+
+**Git proxy (this machine):** the machine reaches the internet through a local proxy
+(`127.0.0.1:7888`, set in the system network settings), which git does not read, so a bare
+`git push` fails with `Empty reply from server`. This repository therefore carries its own proxy
+setting in `.git/config`:
+
+```bash
+git config http.proxy http://127.0.0.1:7888
+```
+
+When the setting is missing — a fresh clone, or another checkout of the repo — push through the
+proxy for that one call instead:
+
+```bash
+git -c http.proxy=http://127.0.0.1:7888 push origin main
 ```
 
 ### App name & icon
@@ -110,6 +131,7 @@ src/
   main/menu.ts          The native application menu template (translated, per locale)
   main/provider-usage.ts  Remaining provider quota (the MiniMax subscription plan)
   main/agent-host.ts     Owns ONE pi AgentSession; translates pi events → AgentUiEvent
+  main/terminal.ts      PTY shells behind the terminal tabs (node-pty), one per tab
   preload/index.ts       contextBridge: exposes window.agent (sandbox: true, contextIsolation: true)
   renderer/src/App.tsx   Shell: sidebar + top strip + overview/chat + composer + file pane
   renderer/src/state.ts  Event → UI reducer (chat) + per-session workspace reducer
@@ -120,10 +142,11 @@ src/
   renderer/src/document-paths.ts  Relative-path resolution inside a document (pure)
   renderer/src/file-action-runner.ts  Runs a file-pane OS action and logs its failure
   renderer/src/window-state.ts  Window/fullscreen state → CSS hooks on the document element
-  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, DocumentView, DocumentTabs, CodeEditor, ProviderLogo, …
-  renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Model
+  renderer/src/components/  Composer, SettingsDialog, Sidebar, ProjectHome, FilePane, DocumentView, DocumentTabs, TerminalView, CodeEditor, ProviderLogo, …
+  renderer/src/components/settings/  SettingsDialog panels: General, Appearance, Editor, Model
   renderer/src/i18n/     translations.ts (base) + per-feature namespaces (composer, images, …) + provider
   renderer/src/theme.tsx Theme preference (system / light / dark), persisted in localStorage
+  renderer/src/editor-settings.tsx  Editor preferences (auto-save), persisted in localStorage
 ```
 
 ### Window
@@ -138,6 +161,18 @@ src/
 - The native title bar is gone, so the header rows (`.sidebar-head`, `.top-strip`,
   `.file-pane-head`) are `-webkit-app-region: drag` and the window is moved by dragging them; the
   buttons inside them are `no-drag`.
+- The centre top strip carries the sidebar toggle on the left, the tab bar to its right, the
+  actions of the active document (the Preview / Edit toggle, and the Save button while auto-save
+  is off) and, when the file pane is collapsed, the “Files” button. There is no “open with
+  default app” button and no “Saved” text in the strip: opening the file with the OS stays in the
+  file tree's context menu, and the tab's amber dot is the only unsaved-changes marker (the save
+  state lives on `.doc-view` as `data-status`). The strip no longer shows the run status, the
+  conversation title or the project path — the sidebar and the tabs carry that. The strip is
+  always 44px high: the document view portals its actions into `.top-strip-actions`
+  (`actionsSlot`) instead of drawing a header row of its own, the strip is `flex: none` so a tall
+  document cannot shrink it, and `.center-document` / `.doc-view` use a flex basis of 0 so the
+  document body scrolls inside instead of taking height from the strip — switching tabs never
+  changes the height of the top area.
 - The main process pushes `WindowState` (`{ fullscreen, platform }`) over `IPC.windowState` on
   `enter-full-screen` / `leave-full-screen`; `renderer/src/window-state.ts` mirrors it onto
   `document.documentElement.dataset.{platform,fullscreen}` and the CSS keeps the sidebar header
@@ -167,7 +202,7 @@ src/
   containing folder, open the file with the default app, copy the absolute or the
   project-relative path. The main process resolves every path with the same
   `resolveInsideRoot` rules as the listing, so nothing outside the project can be opened.
-- **Double-clicking a file row opens it** — a document extension (see *Document view* below)
+- **Double-clicking a file row opens it** — a text or source-code file (see *Document view* below)
   opens in the **centre column**, behind a tab of its own; every other file is handed to the OS
   default application, the same action as the context menu's "Open with Default App", over the same
   `files:open-with-default` channel, so the path is validated by the main process exactly as
@@ -177,17 +212,42 @@ src/
 
 ### Document view
 
-The centre column is a tabbed workbench: the conversation on the left, every open document behind
-a tab of its own. A file whose extension is in `DOCUMENT_EXTENSIONS`
-(`src/renderer/src/document-format.ts`: `md`, `markdown`, `txt`, `json`, `yml`, `yaml`, `toml`)
-opens in the centre column on a double click; every other file still goes to the OS default
-application. The file pane keeps listing the project folder — it never shows a document.
+The centre column is a tabbed workbench: the conversation on the left, every open document and
+every terminal shell behind a tab of its own. A file that is text or source code opens in the
+centre column on a double click; every other file (images, archives, binaries) still goes to the
+OS default application.
+Which files count as text lives in `src/renderer/src/document-format.ts`: `DOCUMENT_EXTENSIONS`
+covers markdown and plain text, data/config (`json`, `yml`, `toml`, `xml`, …), web files
+(`html`, `css`, …) and source code (`js`, `mjs`, `cjs`, `jsx`, `ts`, `tsx`, `sql`, `java`, `py`,
+`sh`, …), and `DOCUMENT_FILENAMES` covers extensionless text files (`Dockerfile`, `Makefile`,
+`LICENSE`, `.gitignore`, `.env`, …). `isDocumentFile(name, extension)` is the single predicate the
+file pane uses. The file pane keeps listing the project folder — it never shows a document.
 
-- **Tabs.** `components/DocumentTabs.tsx` draws the bar under the top strip: the chat tab, then
-  one tab per document (file icon, name, a dot while the document has unsaved changes, and a close
-  button). The tab bar only appears once a document is open. `App.tsx` owns the tab list and the
-  active tab; the document of the active tab is the only one that is mounted, so switching tabs
-  flushes the pending edit of the document that goes away.
+- **Tabs.** `components/DocumentTabs.tsx` draws the tab bar inside the top strip, to the right of
+  the sidebar toggle: the conversation tab (named after the active session, or *New
+  conversation* until it has a title) first, then one tab per document (file icon, name, a dot
+  while the document has unsaved changes, and a close button). The conversation tab is always
+  there, so the session name is visible before any document is opened; a document tab only
+  appears when a document is open. `App.tsx` owns the tab list and the active tab; the document
+  of the active tab is the only one that is mounted, so switching tabs flushes the pending edit
+  of the document that goes away. Selecting a conversation in the sidebar, creating one or
+  picking a project switches back to the conversation tab; clicking a tab while the project
+  overview is shown brings the centre column back.
+- **Adding tabs.** At the far right of the tab bar sits an icon-only **+** button. Its menu offers
+  **新会话 / New conversation** (creates a session in the active project through the same
+  `createSession` IPC as the sidebar and shows the chat tab) and **终端 shell / Terminal shell**
+  (starts a shell in the project folder). Both items are disabled while no project is active.
+- **Terminal tabs.** `main/terminal.ts` starts one `node-pty` shell per terminal tab — a login
+  shell (`$SHELL`, zsh/bash fallback; `cmd.exe` on Windows) with `TERM=xterm-256color`, cwd = the
+  project root — and streams its bytes over `terminal:data` / `terminal:exit`; the renderer writes
+  keys to `terminal:write`, reports the size with `terminal:resize` and stops the shell with
+  `terminal:dispose`. `components/TerminalView.tsx` renders the tab with `@xterm/xterm` +
+  `@xterm/addon-fit` and takes its colours from the `--ds-*` tokens. Every terminal view stays
+  mounted (hidden, `display: none`) while another tab is on screen, so the shell keeps running and
+  its scrollback survives a tab switch; closing the tab disposes the process. Terminal tabs are
+  in-memory only, like the documents: a reload starts without them. `electron-builder.yml`
+  unpacks `node_modules/node-pty/**` from the asar so the pty binary and `spawn-helper` stay
+  executable.
 - **Closing.** The close button of the active tab goes through the document itself
   (`onRegisterClose`): the pending edit is written to disk first, and a document that cannot be
   saved stays open and says why, with a way to discard the changes.
@@ -195,16 +255,21 @@ application. The file pane keeps listing the project folder — it never shows a
 - **Rendering.** Markdown (`.md`, `.markdown`) is rendered by `markdown-it`
   (`renderer/src/markdown-renderer.ts`, `html: false`, so a file can never inject markup); the
   output reuses the `md-*` class names the stylesheet already defines for the chat renderer. The
-  header toggles between the rendered view and the source view. Every other document is
-  source-only.
+  **Preview / Edit** toggle in the top strip switches between the rendered view and the source
+  view. Every other document is source-only.
 - **Editing.** The source view is a CodeMirror 6 instance (`components/CodeEditor.tsx`); the
-  language follows the extension (markdown / JSON / YAML / plain text). The editor is created
-  once and afterwards only reconfigured through its compartments.
-- **Autosave.** An edit is written back 500 ms after the last keystroke. The write is **not** a
-  plain debounce: one request is in flight at a time and an edit made during a running write is
-  picked up by the next round of the same loop, so two writes can never race.
-  `renderer/src/document-autosave.ts` holds the state machine (`idle` / `dirty` / `saving` /
-  `saved` / `conflict` / `error`).
+  language follows the extension (`editorLanguageFor` in `document-format.ts`): markdown, JSON,
+  YAML, JavaScript/JSX, TypeScript/TSX, HTML, CSS (css/scss/sass/less) and SQL get highlighting,
+  everything else falls back to plain text. The editor is created once and afterwards only
+  reconfigured through its compartments.
+- **Autosave.** On by default (see *Settings dialog → 编辑*). An edit is written back 500 ms
+after the last keystroke. The write is **not** a plain debounce: one request is in flight at a
+time and an edit made during a running write is picked up by the next round of the same loop, so
+two writes can never race. `renderer/src/document-autosave.ts` holds the state machine (`idle` /
+`dirty` / `saving` / `saved` / `conflict` / `error`). With auto-save turned off the debounce timer
+is skipped: the document keeps its edit (status *Unsaved changes*), the top strip shows a **保存**
+button, and Cmd/Ctrl+S writes the document right away. Closing a document — its tab, or the
+discard path — still flushes the pending edit first, so no edit is lost by accident.
 - **Writing.** `main/document-io.ts` writes through a temporary file in the same folder and renames
   it over the original, so the replacement is atomic; the original permission bits, the UTF-8 BOM
   and the dominant line ending are preserved. A file over 2 MB is reported (`tooLarge`) and not
@@ -259,13 +324,16 @@ image, the link hand-off, the flush and the pane width).
 
 ### Settings dialog
 
-Two panes: a category rail on the left (通用 / 外观 / 模型) and the selected category on the
+Two panes: a category rail on the left (通用 / 外观 / 编辑 / 模型) and the selected category on the
 right. Each category is its own component under `renderer/src/components/settings/`, and each one
 owns its own state.
 
 - **通用** — placeholder, nothing configurable yet.
 - **外观** — theme (follow system / light / dark) and UI language. Both are shared app state
   (`useTheme()`, `useI18n()`), so the top strip stays in sync.
+- **编辑** — how the document view saves an edited file: the **自动保存 / Auto-save** switch,
+  on by default, shared through `useEditorPreferences()` (`renderer/src/editor-settings.tsx`,
+  persisted in localStorage under `tuo-agent.editor-autosave`).
 - **模型** — model picker (read from pi) and the models the user added themselves.
 
 Model and thinking-level switching happen in the composer's toolbar chips
@@ -379,8 +447,10 @@ The pure modules stay free of Electron: `update-download.ts`, `provider-models.t
   the document view — do not "unify" the two.
 - **Third-party licenses.** The renderer dependencies added for the document view — `markdown-it`
   and the CodeMirror 6 packages (`codemirror`, `@codemirror/lang-markdown`, `@codemirror/lang-json`,
-  `@codemirror/lang-yaml`, `@codemirror/language`, `@codemirror/state`, `@lezer/highlight`) — are
-  all MIT.
+  `@codemirror/lang-yaml`, `@codemirror/lang-javascript`, `@codemirror/lang-html`,
+  `@codemirror/lang-css`, `@codemirror/lang-sql`, `@codemirror/language`, `@codemirror/state`,
+  `@lezer/highlight`) — are all MIT. The terminal tabs add `node-pty` (MIT) and `@xterm/xterm` +
+  `@xterm/addon-fit` (MIT).
 
 ## Debug switches
 
@@ -401,12 +471,14 @@ the process working directory as a project first.
 
 Done: pi session embedding, streaming chat, tool-call cards, DSH-styled shell, zh/en i18n,
 image attachments (pick / paste / drag-drop), composer `/` skill menu and `@` project file
-mention menu, two-pane settings dialog (general / appearance / agent), theme + language
-settings, user-added models (MiniMax, Kimi presets), multi-project workspace (project overview,
+mention menu, two-pane settings dialog (general / appearance / editor / model), theme + language
+settings, editor auto-save preference (on by default, with manual save otherwise), user-added
+models (MiniMax, Kimi presets), multi-project workspace (project overview,
 per-project conversations with per-session hosts, background runs, persisted project/session
 state), right-hand lazily loaded file pane with path validation, file pane context menu
 (open containing folder, open with default app, copy path) and double-click to open a file with
-the default app, a tabbed centre column (the conversation plus one tab per open document) with an
+the default app, a tabbed centre column (the conversation, one tab per open document and per
+terminal shell, with a “+” menu to add a conversation or a terminal) with an
 in-app document view (markdown rendering with a source toggle, CodeMirror 6
 editing, autosave to disk, conflict banner), in-app update check with a download-and-install flow
 (settings → 通用 → 更新).

@@ -522,6 +522,39 @@ export interface FileImageResult {
   error?: FileErrorCode
 }
 
+/** Open a shell in a project folder for a terminal tab. */
+export interface TerminalCreateRequest {
+  projectId: string
+  /** Initial columns of the terminal. */
+  cols?: number
+  /** Initial rows of the terminal. */
+  rows?: number
+}
+
+/** Result of opening a terminal shell. */
+export interface TerminalCreateResult {
+  /** True when the shell process was started. */
+  ok: boolean
+  /** The id of the terminal session; used by the other terminal calls. */
+  id?: string
+  /** The shell program that was started (zsh, bash, …). */
+  shell?: string
+  /** Why the shell could not be started. */
+  error?: string
+}
+
+/** Output of a terminal shell, as it arrived from the process. */
+export interface TerminalDataEvent {
+  id: string
+  data: string
+}
+
+/** The end of a terminal shell. */
+export interface TerminalExitEvent {
+  id: string
+  exitCode: number
+}
+
 export const IPC = {
   snapshot: 'workspace:snapshot',
   pickProjectFolder: 'workspace:pick-project-folder',
@@ -541,6 +574,12 @@ export const IPC = {
   readProjectFile: 'files:read',
   writeProjectFile: 'files:write',
   readProjectImage: 'files:read-image',
+  createTerminal: 'terminal:create',
+  writeTerminal: 'terminal:write',
+  resizeTerminal: 'terminal:resize',
+  disposeTerminal: 'terminal:dispose',
+  terminalData: 'terminal:data',
+  terminalExit: 'terminal:exit',
   prompt: 'agent:prompt',
   abort: 'agent:abort',
   state: 'agent:state',
@@ -600,6 +639,18 @@ export interface AgentBridge {
   writeProjectFile(request: FileWriteRequest): Promise<FileWriteResult>
   /** Read a project image as a data URL. */
   readProjectImage(request: FileImageRequest): Promise<FileImageResult>
+  /** Start a shell in the project folder for a terminal tab. */
+  createTerminal(request: TerminalCreateRequest): Promise<TerminalCreateResult>
+  /** Send input to a terminal shell. */
+  writeTerminal(id: string, data: string): Promise<void>
+  /** Tell the shell how large the terminal is. */
+  resizeTerminal(id: string, cols: number, rows: number): Promise<void>
+  /** Stop a terminal shell and forget it. */
+  disposeTerminal(id: string): Promise<void>
+  /** Notified with every chunk a terminal shell prints. */
+  onTerminalData(listener: (event: TerminalDataEvent) => void): () => void
+  /** Notified when a terminal shell exits. */
+  onTerminalExit(listener: (event: TerminalExitEvent) => void): () => void
 
   prompt(sessionId: string, request: PromptRequest): Promise<void>
   abort(sessionId: string): Promise<void>

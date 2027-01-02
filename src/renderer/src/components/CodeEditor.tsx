@@ -6,11 +6,16 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { json } from '@codemirror/lang-json'
 import { yaml } from '@codemirror/lang-yaml'
+import { javascript } from '@codemirror/lang-javascript'
+import { html } from '@codemirror/lang-html'
+import { css } from '@codemirror/lang-css'
+import { sql } from '@codemirror/lang-sql'
 import { tags } from '@lezer/highlight'
+import type { EditorLanguage } from '../document-format.js'
 
 export interface CodeEditorProps {
   value: string
-  language: 'markdown' | 'json' | 'yaml' | 'text'
+  language: EditorLanguage
   readOnly?: boolean
   onChange: (value: string) => void
 }
@@ -31,7 +36,7 @@ function isDarkTheme(): boolean {
   return document.documentElement.dataset.dsTheme !== 'light'
 }
 
-function languageExtension(language: CodeEditorProps['language']): Extension {
+function languageExtension(language: EditorLanguage): Extension {
   switch (language) {
     case 'markdown':
       // GFM base gives us tables, task lists and strikethrough.
@@ -40,6 +45,20 @@ function languageExtension(language: CodeEditorProps['language']): Extension {
       return json()
     case 'yaml':
       return yaml()
+    case 'javascript':
+      return javascript()
+    case 'jsx':
+      return javascript({ jsx: true })
+    case 'typescript':
+      return javascript({ typescript: true })
+    case 'tsx':
+      return javascript({ typescript: true, jsx: true })
+    case 'html':
+      return html()
+    case 'css':
+      return css()
+    case 'sql':
+      return sql()
     default:
       return []
   }

@@ -3,7 +3,7 @@ import type { FileErrorCode, FileNode, Project } from '../../../shared/protocol.
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
 import { runFileAction } from '../file-action-runner.js'
-import { isDocumentExtension } from '../document-format.js'
+import { isDocumentFile } from '../document-format.js'
 import { FileContextMenu } from './FileContextMenu.js'
 import { FileTypeIcon } from './FileTypeIcon.js'
 
@@ -207,7 +207,7 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
   const openNode = useCallback(
     (node: FileNode): void => {
       if (!projectId) return
-      if (isDocumentExtension(node.extension ?? '')) {
+      if (isDocumentFile(node.name, node.extension ?? '')) {
         onOpenDocumentRef.current?.({
           path: node.path,
           name: node.name,
@@ -319,7 +319,7 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
           }}
           onContextMenu={(event) => openMenu(node, event)}
           title={
-            isDocumentExtension(node.extension ?? '')
+            isDocumentFile(node.name, node.extension ?? '')
               ? `${node.name} · ${t('hint.openDocument')}`
               : `${node.name} · ${t('hint.openDefault')}`
           }

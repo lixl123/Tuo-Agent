@@ -28,6 +28,10 @@ import {
   type ProviderModelInfo,
   type ProviderUsage,
   type SkillOption,
+  type TerminalCreateRequest,
+  type TerminalCreateResult,
+  type TerminalDataEvent,
+  type TerminalExitEvent,
   type UpdateInfo,
   type UpdateProgress,
   type WindowState,
@@ -93,6 +97,30 @@ const bridge = {
   },
   readProjectImage(request: FileImageRequest): Promise<FileImageResult> {
     return ipcRenderer.invoke(IPC.readProjectImage, request)
+  },
+  createTerminal(request: TerminalCreateRequest): Promise<TerminalCreateResult> {
+    return ipcRenderer.invoke(IPC.createTerminal, request)
+  },
+  writeTerminal(id: string, data: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.writeTerminal, id, data)
+  },
+  resizeTerminal(id: string, cols: number, rows: number): Promise<void> {
+    return ipcRenderer.invoke(IPC.resizeTerminal, id, cols, rows)
+  },
+  disposeTerminal(id: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.disposeTerminal, id)
+  },
+  onTerminalData(listener: (event: TerminalDataEvent) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, event: TerminalDataEvent): void =>
+      listener(event)
+    ipcRenderer.on(IPC.terminalData, handler)
+    return () => ipcRenderer.removeListener(IPC.terminalData, handler)
+  },
+  onTerminalExit(listener: (event: TerminalExitEvent) => void): () => void {
+    const handler = (_e: Electron.IpcRendererEvent, event: TerminalExitEvent): void =>
+      listener(event)
+    ipcRenderer.on(IPC.terminalExit, handler)
+    return () => ipcRenderer.removeListener(IPC.terminalExit, handler)
   },
   prompt(sessionId: string, request: PromptRequest): Promise<void> {
     return ipcRenderer.invoke(IPC.prompt, sessionId, request)

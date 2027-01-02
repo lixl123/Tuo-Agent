@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentHost } from './agent-host.js'
+import { TerminalService } from './terminal.js'
 import { isExternalUrl, isSamePage } from './external-url.js'
 import { WorkspaceService } from './workspace.js'
 import {
@@ -39,6 +40,7 @@ import {
   type ImageAttachment,
   type ListProviderModelsRequest,
   type PromptRequest,
+  type TerminalCreateRequest,
   type UpdateInfo,
   type WindowState
 } from '../shared/protocol.js'
@@ -78,6 +80,15 @@ const workspace = new WorkspaceService({
   emitWorkspaceEvent: (event) => sendToRenderer(IPC.workspaceEvent, event)
 })
 let mainWindow: BrowserWindow | null = null
+
+// The shells behind the terminal tabs. One pty per tab, started in the
+// project folder the tab was opened in.
+const terminals = new TerminalService({
+  resolveProjectPath: (projectId, relativePath) =>
+    workspace.resolveProjectPath(projectId, relativePath),
+  emitData: (event) => sendToRenderer(IPC.terminalData, event),
+  emitExit: (event) => sendToRenderer(IPC.terminalExit, event)
+})
 
 // The file actions need the OS services; they are injected here so that this
 // module stays the only place that knows about Electron.
@@ -324,6 +335,23 @@ function registerIpc(): void {
     workspace.readProjectImage(request?.projectId ?? '', request?.path ?? '')
   )
 
+  // --- terminal shells -----------------------------------------------
+  ipcMain.handle(IPC.createTerminal, (_event, request: TerminalCreateRequest) =>
+    terminals.create(request ?? { projectId: '', cols: 80, rows: 24 })
+  )
+
+  ipcMain.handle(IPC.writeTerminal, (_event, id: string, data: string) => {
+    terminals.write(id, typeof data === 'string' ? data : '')
+  })
+
+  ipcMain.handle(IPC.resizeTerminal, (_event, id: string, cols: number, rows: number) => {
+    terminals.resize(id, cols, rows)
+  })
+
+  ipcMain.handle(IPC.disposeTerminal, (_event, id: string) => {
+    terminals.dispose(id)
+  })
+
   // --- agent sessions ------------------------------------------------
   ipcMain.handle(IPC.prompt, async (_event, sessionId: string, request: PromptRequest) => {
     await workspace.prompt(sessionId, request ?? { text: '' })
@@ -517,6 +545,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', async () => {
+  terminals.disposeAll()
   await workspace.dispose()
 })
 

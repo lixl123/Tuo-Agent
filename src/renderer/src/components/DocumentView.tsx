@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { FileErrorCode } from '../../../shared/protocol.js'
 import { useNamespace } from '../i18n/index.js'
 import { fileStrings } from '../i18n/files.js'
+import { useEditorPreferences } from '../editor-settings.js'
 import { documentSaveReducer, hasPendingChanges, writeExpectations } from '../document-autosave.js'
 import type { DocumentSaveState } from '../document-autosave.js'
 import { renderMarkdown } from '../markdown-renderer.js'
@@ -23,8 +25,12 @@ export interface DocumentViewProps {
   extension: string
   /** Called when the document may be closed: the tab goes away. */
   onClose?: () => void
-  /** Called when the user asks the OS to open the file. */
-  onOpenDefault: () => void
+  /**
+   * Where the document actions are drawn: the top strip. The document itself
+   * has no header row of its own, so the height of the strip is the same on
+   * every tab.
+   */
+  actionsSlot?: HTMLElement | null
   /**
    * Hands the app a way to close the document. The handler returns false
    * when the pending edit could not be written to disk: the document then
@@ -82,9 +88,19 @@ export function DocumentView(props: DocumentViewProps): React.JSX.Element {
 }
 
 function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
-  const { projectId, path, extension, onClose, onOpenDefault, onRegisterClose, onStatusChange } =
-    props
+  const {
+    projectId,
+    path,
+    extension,
+    onClose,
+    onRegisterClose,
+    onStatusChange,
+    actionsSlot
+  } = props
   const t = useNamespace(fileStrings)
+  // The editor settings: with auto-save off the document keeps its edit
+  // until the user saves it by hand.
+  const { autoSave } = useEditorPreferences()
 
   const [state, dispatch] = useReducer(documentSaveReducer, INITIAL_STATE)
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
@@ -306,14 +322,30 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
     }
   }, [readDocument])
 
-  // Save the pending edit half a second after the last keystroke.
+  // Save the pending edit half a second after the last keystroke, unless
+  // auto-save is turned off in the settings.
   useEffect(() => {
-    if (state.status !== 'dirty') return
+    if (!autoSave || state.status !== 'dirty') return
     const timer = window.setTimeout(() => {
       void startSave(stateRef.current.text)
     }, SAVE_DEBOUNCE_MS)
     return () => window.clearTimeout(timer)
-  }, [state.status, state.text, startSave])
+  }, [autoSave, state.status, state.text, startSave])
+
+  // Cmd/Ctrl+S saves the pending edit right away, with auto-save on or off.
+  useEffect(() => {
+    if (load.status !== 'ready') return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return
+      if (event.key.toLowerCase() !== 's') return
+      event.preventDefault()
+      const current = stateRef.current
+      if (!hasPendingChanges(current)) return
+      void startSave(current.text)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [load.status, startSave])
 
   // The pending edit must reach the disk before the document is closed.
   useEffect(() => {
@@ -329,6 +361,13 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
 
   // A read-only editor never changes its text, so there is nothing to save.
   const ignoreChange = useCallback((): void => {}, [])
+
+  /** Write the pending edit right away: the save button and Cmd/Ctrl+S. */
+  const handleSave = useCallback((): void => {
+    const current = stateRef.current
+    if (!hasPendingChanges(current)) return
+    void startSave(current.text)
+  }, [startSave])
 
   /**
    * Close the document. The pending edit is written to disk first: a write
@@ -468,9 +507,8 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
     [showLinkNotice, t]
   )
 
-  // The save status is only meaningful once the document is open.
-  const statusText = load.status === 'ready' ? statusLabel(state.status, t) : ''
-
+  // The save status stays on the element, not on screen: the tab shows an
+  // unsaved dot and the tests read the state from here.
   /** The body of the pane: the document as text, or as rendered markdown. */
   function renderBody(): React.JSX.Element {
     if (load.status === 'loading') {
@@ -506,43 +544,48 @@ function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
     )
   }
 
-  return (
-    <div className="doc-view">
-      <header className="doc-head">
-        <div className="doc-head-title">
-          <span className="doc-head-path truncate" title={path}>
-            {path}
-          </span>
-        </div>
-        <div className="doc-head-actions">
-          {isMarkdown && load.status !== 'notUtf8' ? (
-            <div className="doc-mode-toggle" role="group">
-              <button
-                type="button"
-                className={`doc-mode-button${mode === 'rendered' ? ' active' : ''}`}
-                onClick={() => setMode('rendered')}
-                aria-pressed={mode === 'rendered'}
-              >
-                {t('doc.preview')}
-              </button>
-              <button
-                type="button"
-                className={`doc-mode-button${mode === 'source' ? ' active' : ''}`}
-                onClick={() => setMode('source')}
-                aria-pressed={mode === 'source'}
-              >
-                {t('doc.edit')}
-              </button>
-            </div>
-          ) : null}
-          <button type="button" className="doc-open-default" onClick={onOpenDefault}>
-            {t('doc.openDefault')}
+  /** The actions of the document: the mode toggle and the manual save. */
+  const actions = (
+    <div className="doc-head-actions">
+      {isMarkdown && load.status !== 'notUtf8' ? (
+        <div className="doc-mode-toggle" role="group">
+          <button
+            type="button"
+            className={`doc-mode-button${mode === 'rendered' ? ' active' : ''}`}
+            onClick={() => setMode('rendered')}
+            aria-pressed={mode === 'rendered'}
+          >
+            {t('doc.preview')}
           </button>
-          <span className={`doc-status doc-status-${state.status}`} data-status={state.status}>
-            {statusText}
-          </span>
+          <button
+            type="button"
+            className={`doc-mode-button${mode === 'source' ? ' active' : ''}`}
+            onClick={() => setMode('source')}
+            aria-pressed={mode === 'source'}
+          >
+            {t('doc.edit')}
+          </button>
         </div>
-      </header>
+      ) : null}
+      {!autoSave && load.status === 'ready' ? (
+        <button
+          type="button"
+          className="doc-button doc-save"
+          onClick={handleSave}
+          disabled={!hasPendingChanges(state)}
+          title={t('doc.saveHint')}
+        >
+          {t('doc.save')}
+        </button>
+      ) : null}
+    </div>
+  )
+
+  return (
+    <div className="doc-view" data-status={load.status === 'ready' ? state.status : ''}>
+      {/* The actions live in the top strip, next to the tabs: the strip keeps
+          one height whether the active tab is the conversation or a file. */}
+      {actionsSlot ? createPortal(actions, actionsSlot) : null}
 
       {state.status === 'conflict' ? (
         <div className="doc-conflict">
@@ -586,20 +629,4 @@ function replaceWithAltText(image: HTMLImageElement, text: string): void {
   placeholder.className = 'doc-image-missing'
   placeholder.textContent = text
   image.replaceWith(placeholder)
-}
-
-/** The save status shown in the header. */
-function statusLabel(status: DocumentSaveState['status'], t: (key: string) => string): string {
-  switch (status) {
-    case 'saving':
-      return t('doc.saving')
-    case 'dirty':
-      return t('doc.unsaved')
-    case 'conflict':
-      return t('doc.unsaved')
-    case 'error':
-      return t('doc.saveFailed')
-    default:
-      return t('doc.saved')
-  }
 }

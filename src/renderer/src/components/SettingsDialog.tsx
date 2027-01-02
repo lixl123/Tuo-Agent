@@ -3,6 +3,7 @@ import { useNamespace } from '../i18n/index.js'
 import { settingsStrings } from '../i18n/settings.js'
 import { GeneralPanel } from './settings/GeneralPanel.js'
 import { AppearancePanel } from './settings/AppearancePanel.js'
+import { EditorPanel } from './settings/EditorPanel.js'
 import { ModelPanel } from './settings/ModelPanel.js'
 import './SettingsDialog.css'
 
@@ -15,7 +16,7 @@ export interface SettingsDialogProps {
   currentModel: string | null
 }
 
-type SettingsSection = 'general' | 'appearance' | 'model'
+type SettingsSection = 'general' | 'appearance' | 'editor' | 'model'
 
 interface SectionDef {
   id: SettingsSection
@@ -50,6 +51,22 @@ const SECTIONS: SectionDef[] = [
         <circle cx="5.3" cy="7.2" r="1" fill="currentColor" />
         <circle cx="8.1" cy="5.1" r="1" fill="currentColor" />
         <circle cx="10.9" cy="6.8" r="1" fill="currentColor" />
+      </svg>
+    )
+  },
+  {
+    id: 'editor',
+    labelKey: 'nav.editor',
+    icon: (
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
+        <path
+          d="M10.9 2.7 13.3 5.1 5.9 12.5 2.7 13.3 3.5 10.1Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeLinejoin="round"
+        />
+        <path d="M9.5 4.1 11.9 6.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
       </svg>
     )
   },
@@ -144,6 +161,7 @@ export function SettingsDialog(props: SettingsDialogProps): React.JSX.Element | 
           <div className="settings-pane-body">
             {section === 'general' ? <GeneralPanel /> : null}
             {section === 'appearance' ? <AppearancePanel /> : null}
+            {section === 'editor' ? <EditorPanel /> : null}
             {section === 'model' ? (
               <ModelPanel sessionId={sessionId} currentModel={currentModel} />
             ) : null}

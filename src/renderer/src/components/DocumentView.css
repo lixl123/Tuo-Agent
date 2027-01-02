@@ -1,38 +1,16 @@
-/* The in-app document view: one open file in the right-hand pane. */
+/* The in-app document view: one open file in the centre column. */
 
 .doc-view {
   display: flex;
-  flex: 1 1 auto;
+  /* Basis 0: the view takes the space the centre column gives it and the
+     body scrolls inside, whatever the size of the document. */
+  flex: 1 1 0;
   flex-direction: column;
   height: 100%;
   min-width: 0;
   min-height: 0;
   background: var(--ds-bg-base);
   color: var(--ds-label-secondary);
-}
-
-.doc-head {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 10px 0 6px;
-  border-bottom: 0.5px solid var(--ds-border-l1);
-}
-
-.doc-head-title {
-  flex: 1 1 auto;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-}
-
-.doc-head-path {
-  flex: 0 1 auto;
-  color: var(--ds-label-caption);
-  font-size: 11.5px;
 }
 
 .doc-head-actions {
@@ -69,7 +47,7 @@
   color: var(--ds-label-primary);
 }
 
-.doc-open-default {
+.doc-button {
   padding: 3px 8px;
   border: 0.5px solid var(--ds-button-border);
   border-radius: var(--ds-radius-sm);
@@ -81,31 +59,33 @@
   white-space: nowrap;
 }
 
-.doc-open-default:hover {
+.doc-button:hover {
   background: var(--ds-button-surface-hover);
   color: var(--ds-label-primary);
 }
 
-.doc-status {
+/* The manual save button, shown when auto-save is turned off. */
+.doc-save {
+  background: var(--ds-brand-soft);
+  border-color: transparent;
+  color: var(--ds-label-primary);
+}
+
+.doc-save:hover {
+  background: var(--ds-brand-soft);
+  color: var(--ds-label-primary);
+}
+
+.doc-save:disabled {
+  background: transparent;
+  border-color: var(--ds-button-border);
   color: var(--ds-label-caption);
-  font-size: 11.5px;
-  white-space: nowrap;
+  cursor: default;
 }
 
-.doc-status-dirty {
-  color: var(--ds-file-amber);
-}
-
-.doc-status-saving {
-  color: var(--ds-label-secondary);
-}
-
-.doc-status-conflict {
-  color: var(--ds-file-amber);
-}
-
-.doc-status-error {
-  color: var(--ds-danger-fg);
+.doc-save:disabled:hover {
+  background: transparent;
+  color: var(--ds-label-caption);
 }
 
 .doc-conflict {

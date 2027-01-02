@@ -11,6 +11,7 @@ const en = {
   'nav.title': 'Settings',
   'nav.general': 'General',
   'nav.appearance': 'Appearance',
+  'nav.editor': 'Editor',
   'nav.model': 'Model',
 
   'general.title': 'General',
@@ -50,6 +51,11 @@ const en = {
   'appearance.theme.dark': 'Dark',
   'appearance.language.title': 'Language',
   'appearance.language.description': 'Language used for the interface.',
+
+  'editor.title': 'Editor',
+  'editor.group': 'Documents',
+  'editor.autosave.title': 'Auto-save',
+  'editor.autosave.description': 'Write edits back to the file automatically. Turned off, a document keeps its edits until you save them (Cmd/Ctrl+S).',
 
   'model.active': 'Active',
   'model.thinking': 'Thinking',
@@ -108,6 +114,7 @@ const zh: Record<SettingsKey, string> = {
   'nav.title': '设置',
   'nav.general': '通用',
   'nav.appearance': '外观',
+  'nav.editor': '编辑',
   'nav.model': '模型',
 
   'general.title': '通用',
@@ -147,6 +154,11 @@ const zh: Record<SettingsKey, string> = {
   'appearance.theme.dark': '深色',
   'appearance.language.title': '语言',
   'appearance.language.description': '界面显示使用的语言。',
+
+  'editor.title': '编辑',
+  'editor.group': '文档',
+  'editor.autosave.title': '自动保存',
+  'editor.autosave.description': '编辑后自动写回文件。关闭后需要手动保存（Cmd/Ctrl+S）。',
 
   'model.active': '当前',
   'model.thinking': '思考',

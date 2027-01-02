@@ -10,6 +10,8 @@ files:
 asarUnpack:
   # wasm/native helpers used by the pi SDK for image conversion
   - '**/node_modules/@silvia-odwyer/photon-node/**'
+  # the pty native module and its spawn-helper behind the terminal tabs
+  - '**/node_modules/node-pty/**'
 npmRebuild: false
 # electron-builder skips macOS signing when the keychain has no "Developer ID
 # Application" certificate, which leaves the bundle with Electron's

@@ -17,11 +17,17 @@ import { useI18n, useNamespace } from './i18n/index.js'
 import { workspaceStrings } from './i18n/workspace.js'
 import { fileStrings } from './i18n/files.js'
 import { useWindowState } from './window-state.js'
-import { runFileAction } from './file-action-runner.js'
 import type { DocumentSaveState } from './document-autosave.js'
 import { Composer } from './components/Composer.js'
-import { DocumentTabs, CHAT_TAB, type DocumentTab } from './components/DocumentTabs.js'
+import {
+  DocumentTabs,
+  CHAT_TAB,
+  type DocumentTab,
+  type OpenTab,
+  type TerminalTab
+} from './components/DocumentTabs.js'
 import { DocumentView } from './components/DocumentView.js'
+import { TerminalView } from './components/TerminalView.js'
 import { FilePane } from './components/FilePane.js'
 import { Hero } from './components/Hero.js'
 import { Markdown } from './components/Markdown.js'
@@ -64,12 +70,21 @@ export default function App(): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [filePaneOpen, setFilePaneOpen] = useState(true)
   const [fileWidth, setFileWidth] = useState(() => readStoredFileWidth(FILE_PANE_MAX_TREE))
-  /** The open documents, one tab each. */
-  const [tabs, setTabs] = useState<DocumentTab[]>([])
-  /** The tab that is on screen: the conversation or a document. */
+  /** The open documents and terminal shells, one tab each. */
+  const [tabs, setTabs] = useState<OpenTab[]>([])
+  /** The tab that is on screen: the conversation, a document or a terminal. */
   const [activeTab, setActiveTab] = useState<string>(CHAT_TAB)
+  /** The tab list as it is right now, readable from callbacks. */
+  const tabsRef = useRef<OpenTab[]>(tabs)
+  tabsRef.current = tabs
   /** The close handler of the document that is on screen, if there is one. */
   const closeHandlerRef = useRef<(() => Promise<boolean>) | null>(null)
+  /**
+   * Where the active document draws its actions: inside the top strip. The
+   * document brings no header row of its own, so the strip has the same
+   * height on every tab.
+   */
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -145,37 +160,43 @@ export default function App(): React.JSX.Element {
     [applySnapshot]
   )
 
+  /** Show the conversation: the chat tab takes the centre column back. */
+  const showChat = useCallback((): void => {
+    setView('chat')
+    setActiveTab(CHAT_TAB)
+  }, [])
+
   const addProject = useCallback((): void => {
     void run(() => window.agent.pickProjectFolder()).then((snapshot) => {
-      if (snapshot) setView('chat')
+      if (snapshot) showChat()
     })
-  }, [run])
+  }, [run, showChat])
 
   const selectProject = useCallback(
     (projectId: string): void => {
       void run(() => window.agent.selectProject(projectId)).then((snapshot) => {
-        if (snapshot) setView('chat')
+        if (snapshot) showChat()
       })
     },
-    [run]
+    [run, showChat]
   )
 
   const selectSession = useCallback(
     (sessionId: string): void => {
       void run(() => window.agent.selectSession(sessionId)).then((snapshot) => {
-        if (snapshot) setView('chat')
+        if (snapshot) showChat()
       })
     },
-    [run]
+    [run, showChat]
   )
 
   const createSession = useCallback(
     (projectId: string): void => {
       void run(() => window.agent.createSession(projectId)).then((snapshot) => {
-        if (snapshot) setView('chat')
+        if (snapshot) showChat()
       })
     },
-    [run]
+    [run, showChat]
   )
 
   const renameProject = useCallback(
@@ -273,27 +294,65 @@ export default function App(): React.JSX.Element {
       setTabs((previous) =>
         previous.some((tab) => tab.id === id)
           ? previous.map((tab) =>
-              tab.id === id ? { ...tab, name: document.name, extension: document.extension } : tab
+              tab.id === id && tab.kind === 'document'
+                ? { ...tab, name: document.name, extension: document.extension }
+                : tab
             )
           : [
               ...previous,
               {
+                kind: 'document' as const,
                 id,
                 projectId: activeProject.id,
                 path: document.path,
                 name: document.name,
                 extension: document.extension,
-                status: 'idle'
+                status: 'idle' as const
               }
             ]
       )
       setActiveTab(id)
+      // The document is shown in the centre column: the project overview
+      // gives way to it.
+      setView('chat')
     },
     [activeProject]
   )
 
-  /** Take a tab off the bar. */
+  /** Open a terminal shell in the project folder, behind a tab of its own. */
+  const addTerminal = useCallback((): void => {
+    if (!activeProject) return
+    const projectId = activeProject.id
+    setActionError(null)
+    void window.agent
+      .createTerminal({ projectId, cols: 80, rows: 24 })
+      .then((result) => {
+        if (!result.ok || !result.id) {
+          setActionError(result.error ?? 'terminal')
+          return
+        }
+        const sessionId = result.id
+        const id = `terminal:${sessionId}`
+        setTabs((previous) => [
+          ...previous,
+          {
+            kind: 'terminal',
+            id,
+            sessionId,
+            projectId,
+            name: result.shell ?? tf('tabs.terminal')
+          }
+        ])
+        setActiveTab(id)
+        setView('chat')
+      })
+      .catch((error) => setActionError(errorMessage(error)))
+  }, [activeProject, tf])
+
+  /** Take a tab off the bar. A terminal shell behind it is stopped. */
   const removeTab = useCallback((id: string): void => {
+    const closing = tabsRef.current.find((tab) => tab.id === id)
+    if (closing?.kind === 'terminal') void window.agent.disposeTerminal(closing.sessionId)
     setTabs((previous) => previous.filter((tab) => tab.id !== id))
     setActiveTab((previous) => (previous === id ? CHAT_TAB : previous))
   }, [])
@@ -326,14 +385,34 @@ export default function App(): React.JSX.Element {
   /** The tab shows the save state of its document. */
   const updateTabStatus = useCallback((id: string, status: DocumentSaveState['status']): void => {
     setTabs((previous) =>
-      previous.map((tab) => (tab.id === id && tab.status !== status ? { ...tab, status } : tab))
+      previous.map((tab) =>
+        tab.kind === 'document' && tab.id === id && tab.status !== status
+          ? { ...tab, status }
+          : tab
+      )
     )
   }, [])
 
-  /** The document that is on screen, if a tab of its own is active. */
+  /** The document that is on screen, if a document tab is active. */
   const activeDocument = useMemo(
-    () => tabs.find((tab) => tab.id === activeTab) ?? null,
+    () =>
+      tabs.find((tab): tab is DocumentTab => tab.id === activeTab && tab.kind === 'document') ??
+      null,
     [tabs, activeTab]
+  )
+
+  /** The terminal shell that is on screen, if a terminal tab is active. */
+  const activeTerminal = useMemo(
+    () =>
+      tabs.find((tab): tab is TerminalTab => tab.id === activeTab && tab.kind === 'terminal') ??
+      null,
+    [tabs, activeTab]
+  )
+
+  /** Every terminal shell tab: they stay mounted so their shells keep running. */
+  const terminalTabs = useMemo(
+    () => tabs.filter((tab): tab is TerminalTab => tab.kind === 'terminal'),
+    [tabs]
   )
 
   /** The id of the document on screen, readable from stable callbacks. */
@@ -391,47 +470,45 @@ export default function App(): React.JSX.Element {
 
       <main className="center">
         <header className="top-strip">
-          <div className="top-strip-left">
-            <button
-              type="button"
-              className="strip-toggle"
-              onClick={() => setSidebarCollapsed((value) => !value)}
-              aria-label={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
-              title={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
-            >
-              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
-                <path
-                  d={sidebarCollapsed ? 'M6 3.5 10.5 8 6 12.5' : 'M10 3.5 5.5 8 10 12.5'}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            <span
-              className={`status-dot ${activeChat.running ? 'running' : activeChat.ready ? 'ready' : ''}`}
-            />
-            <span className="top-strip-title">
-              {showHome
-                ? tw('nav.projects')
-                : activeChat.running
-                  ? t('strip.working')
-                  : activeChat.ready
-                    ? t('strip.ready')
-                    : t('strip.starting')}
-            </span>
-            {!showHome ? (
-              <span
-                className="top-strip-path truncate"
-                title={activeProject?.path ?? activeChat.cwd}
-              >
-                {activeSession?.meta.title || tw('session.untitled')}
-                {activeProject ? ` · ${activeProject.path}` : ''}
-              </span>
-            ) : null}
-          </div>
+          <button
+            type="button"
+            className="strip-toggle"
+            onClick={() => setSidebarCollapsed((value) => !value)}
+            aria-label={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
+            title={sidebarCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden>
+              <path
+                d={sidebarCollapsed ? 'M6 3.5 10.5 8 6 12.5' : 'M10 3.5 5.5 8 10 12.5'}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          <DocumentTabs
+            tabs={tabs}
+            activeId={activeTab}
+            chatLabel={activeSession?.meta.title || tw('session.untitled')}
+            onSelect={(id) => {
+              setActiveTab(id)
+              // A tab of the bar brings the centre column back from the
+              // project overview.
+              if (view === 'home') setView('chat')
+            }}
+            onClose={(id) => void closeTab(id)}
+            onAddConversation={() => {
+              if (activeProject) createSession(activeProject.id)
+            }}
+            onAddTerminal={addTerminal}
+            canAdd={Boolean(activeProject)}
+          />
+
+          <div className="top-strip-actions" ref={setActionsSlot} />
+
           <div className="top-strip-right">
             {!filePaneOpen ? (
               <button
@@ -456,16 +533,6 @@ export default function App(): React.JSX.Element {
           </div>
         </header>
 
-        {tabs.length > 0 ? (
-          <DocumentTabs
-            tabs={tabs}
-            activeId={activeTab}
-            chatLabel={activeSession?.meta.title || tw('session.untitled')}
-            onSelect={(id) => setActiveTab(id)}
-            onClose={(id) => void closeTab(id)}
-          />
-        ) : null}
-
         {actionError ? (
           <div className="action-error" role="alert">
             <span className="truncate">{tw('error.actionFailed', { reason: actionError })}</span>
@@ -481,27 +548,7 @@ export default function App(): React.JSX.Element {
           </div>
         ) : null}
 
-        {activeDocument ? (
-          <div className="center-document">
-            <DocumentView
-              key={activeDocument.id}
-              projectId={activeDocument.projectId}
-              path={activeDocument.path}
-              extension={activeDocument.extension}
-              onClose={handleDocumentClose}
-              onOpenDefault={() => {
-                runFileAction(
-                  window.agent.openWithDefault({
-                    projectId: activeDocument.projectId,
-                    path: activeDocument.path
-                  })
-                )
-              }}
-              onRegisterClose={registerClose}
-              onStatusChange={handleStatusChange}
-            />
-          </div>
-        ) : !state.loaded ? (
+        {!state.loaded ? (
           <div className="home-scroll">
             <div className="home-loading">{t('strip.starting')}</div>
           </div>
@@ -520,7 +567,20 @@ export default function App(): React.JSX.Element {
             onRenameProject={renameProject}
             onRemoveProject={removeProject}
           />
-        ) : (
+        ) : activeDocument ? (
+          <div className="center-document">
+            <DocumentView
+              key={activeDocument.id}
+              projectId={activeDocument.projectId}
+              path={activeDocument.path}
+              extension={activeDocument.extension}
+              actionsSlot={actionsSlot}
+              onClose={handleDocumentClose}
+              onRegisterClose={registerClose}
+              onStatusChange={handleStatusChange}
+            />
+          </div>
+        ) : activeTerminal ? null : (
           <>
             {activeProject?.missing ? (
               <div className="project-missing-banner" role="status">
@@ -568,6 +628,16 @@ export default function App(): React.JSX.Element {
             </div>
           </>
         )}
+
+        {/* Every terminal tab stays mounted: hiding it only hides the view,
+            the shell behind it keeps running. */}
+        {terminalTabs.map((tab) => (
+          <TerminalView
+            key={tab.id}
+            sessionId={tab.sessionId}
+            hidden={showHome || activeTerminal?.id !== tab.id}
+          />
+        ))}
 
         <SettingsDialog
           open={settingsOpen}
