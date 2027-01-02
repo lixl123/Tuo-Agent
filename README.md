@@ -27,6 +27,7 @@ src/
   main/project-files.ts  文件栏目录读取与路径越界校验
   main/document-io.ts    项目文本文件读写（UTF-8 校验、BOM/换行保留、原子写、冲突检测）
   main/external-url.ts   外部链接协议白名单与「同页」比较
+  main/menu.ts           原生菜单模板（按语言生成）
   main/agent-host.ts     单个 pi 会话封装：事件归一化、prompt/abort 队列语义
   preload/index.ts       contextBridge 暴露的 window.agent 桥
   renderer/src/App.tsx   应用外壳：侧边栏 + 顶栏 + 概览/对话 + 输入区 + 右侧文件栏
@@ -221,6 +222,9 @@ node scripts/sign-mac-app.mjs "/Applications/Tuo Agent.app" --strip-quarantine
 - 运行时优先级：`?lang=en|zh` 深链参数 > `localStorage` 用户选择 > 系统语言（`navigator.languages`）。
 - 切换器在顶栏右侧（English / 中文），结果写入 `localStorage`，并同步
   `document.documentElement.lang`（zh-CN / en）。
+- **原生菜单栏也跟界面语言**：macOS 的应用菜单由主进程按模板生成（`main/menu.ts`），
+  渲染层通过 `ui:locale` 把当前语言告诉主进程，切换语言后菜单立即重建。
+  每一项都带自己的文案——只用系统角色的菜单项会停在系统语言上。
 
 ## 调试开关
 

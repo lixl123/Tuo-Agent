@@ -107,6 +107,7 @@ src/
   main/project-files.ts  Path-validated directory listing for the right-hand file pane
   main/document-io.ts   Read/write of a project's text files (UTF-8 check, BOM/EOL, atomic write, conflict check)
   main/external-url.ts  URL allowlist for the OS browser + the same-page comparison of the navigation guard
+  main/menu.ts          The native application menu template (translated, per locale)
   main/provider-usage.ts  Remaining provider quota (the MiniMax subscription plan)
   main/agent-host.ts     Owns ONE pi AgentSession; translates pi events → AgentUiEvent
   preload/index.ts       contextBridge: exposes window.agent (sandbox: true, contextIsolation: true)
@@ -228,6 +229,19 @@ application. The file pane keeps listing the project folder — it never shows a
 The pure helpers are covered by `npm run verify:document`; the CDP smoke test drives the real app
 (opening, rendering, the source toggle, autosave reaching disk, the conflict banner, the relative
 image, the link hand-off, the flush and the pane width).
+
+### The native application menu
+
+- The application menu is built by the main process from a template in `main/menu.ts`; without it
+  macOS shows Electron's default menu, which is English and cannot be translated.
+- **Every item carries a label.** Items with a `role` (the edit, application and window menus) keep
+  the standard behaviour but get their text from the template: macOS titles them in the *system*
+  language otherwise, which does not follow the language the user picked in the interface.
+- The menu follows the **interface** language, not the system one. The main process builds it with
+  `app.getLocale()` before the window opens; the renderer then tells it the real locale over
+  `IPC.setLocale` (`ui:locale`) and the menu is rebuilt when it differs.
+- macOS adds its own full screen entry to the view menu, so the template leaves it out there —
+  adding one would show the command twice.
 
 ### Composer suggestion menus (`/` skills, `@` files)
 

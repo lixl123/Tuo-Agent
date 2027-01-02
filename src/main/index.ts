@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell } from 'electron'
 import { VERSION as PI_VERSION } from '@earendil-works/pi-coding-agent'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -18,6 +18,12 @@ import {
   downloadUpdate,
   installUpdate
 } from './update.js'
+import {
+  buildMenuTemplate,
+  localeFromOs,
+  menuLocale,
+  type MenuLocale
+} from './menu.js'
 import {
   IPC,
   type AddCustomModelRequest,
@@ -97,6 +103,23 @@ const fileActionDeps: FileActionDeps = {
     shell.showItemInFolder(target)
   },
   writeText: (text) => clipboard.writeText(text)
+}
+
+/**
+ * Build the native application menu in the given locale. The menu the
+ * operating system can label itself (the edit, application and window menus)
+ * is built from roles, so macOS shows it in the system's language; the rest
+ * is translated in `menu.ts`.
+ */
+function applyApplicationMenu(locale: MenuLocale): void {
+  const template = buildMenuTemplate(locale, {
+    appName: app.getName(),
+    isMac: process.platform === 'darwin',
+    onOpenRepository: () => {
+      void shell.openExternal('https://github.com/lixl123/Tuo-Agent')
+    }
+  })
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
 function createWindow(): void {
@@ -367,6 +390,12 @@ function registerIpc(): void {
     platform: process.platform
   }))
 
+  // The interface language is the one the user picked in the settings, so the
+  // native menu follows it instead of the operating system's language.
+  ipcMain.handle(IPC.setLocale, async (_event, locale: string) => {
+    applyApplicationMenu(menuLocale(typeof locale === 'string' ? locale : ''))
+  })
+
   ipcMain.handle(IPC.listModels, async () => workspace.listModels())
 
   ipcMain.handle(IPC.listCustomProviders, async () => workspace.listCustomProviders())
@@ -440,6 +469,10 @@ function registerIpc(): void {
 app.whenReady().then(async () => {
   // Windows groups the window under our own taskbar entry (with the app icon).
   app.setAppUserModelId('com.tuoagent.desktop')
+  // The native menu is built before the window opens, so it starts in the
+  // operating system's language. The renderer tells us the language the user
+  // picked in the interface, and the menu is rebuilt in that language.
+  applyApplicationMenu(localeFromOs(app.getLocale()))
   // macOS uses the dock icon for the running app; in dev it still shows the
   // default Electron icon unless we replace it explicitly.
   // (nativeImage cannot read .icns, so the PNG is used here; the bundle patch

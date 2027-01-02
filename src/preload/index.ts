@@ -157,6 +157,9 @@ const bridge = {
   getWindowState(): Promise<WindowState> {
     return ipcRenderer.invoke(IPC.windowState)
   },
+  setLocale(locale: string): Promise<void> {
+    return ipcRenderer.invoke(IPC.setLocale, locale)
+  },
   onWindowState(listener: (state: WindowState) => void): () => void {
     const handler = (_e: Electron.IpcRendererEvent, state: WindowState): void => listener(state)
     ipcRenderer.on(IPC.windowState, handler)
