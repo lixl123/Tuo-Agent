@@ -1178,6 +1178,15 @@ async function main() {
   await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'discarding the changes closes the document')
   check(!fs.existsSync(scratchPath), 'the discarded edit is not written to the disk')
 
+  // The tree still lists the file that is gone: opening it fails, and the
+  // document view says what went wrong instead of showing a generic message.
+  await openDocument('scratch.txt')
+  await waitFor(() => cdp.eval(`!!document.querySelector('.doc-error')`), 'the missing document reports the error')
+  const readError = await cdp.eval(`document.querySelector('.doc-error')?.textContent ?? ''`)
+  check(/does not exist/i.test(readError), `a missing document says it does not exist (${readError})`)
+  await cdp.eval(`document.querySelector('.doc-back').click()`)
+  await waitFor(() => cdp.eval(`!document.querySelector('.doc-view')`), 'the missing document closes')
+
   console.log('\nSecond project and session switching')
   await cdp.eval(`window.agent.addProject(${JSON.stringify(beta)})`)
   await waitFor(
