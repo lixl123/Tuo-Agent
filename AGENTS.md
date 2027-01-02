@@ -196,8 +196,10 @@ edit first.
   `saved` / `conflict` / `error`).
 - **Writing.** `main/document-io.ts` writes through a temporary file in the same folder and renames
   it over the original, so the replacement is atomic; the original permission bits, the UTF-8 BOM
-  and the dominant line ending are preserved. Files over 2 MB and files that are not valid UTF-8
-  are reported (`tooLarge` / `notUtf8`) and never edited.
+  and the dominant line ending are preserved. A file over 2 MB is reported (`tooLarge`) and not
+  opened. A file that is not valid UTF-8 is reported (`notUtf8`) and opened read-only with a lossy
+  decoding; the write path refuses a file whose bytes are not valid UTF-8, so that decoding can
+  never reach the disk.
 - **Conflicts.** A write carries the mtime and the size the file had when it was read. When either
   no longer matches, the main process refuses the write (`conflict`), and the view offers
   **reload from disk** or **overwrite** — an overwrite drops the expectations and writes anyway.
