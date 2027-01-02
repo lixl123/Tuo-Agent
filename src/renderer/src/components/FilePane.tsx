@@ -23,6 +23,10 @@ export type FilePaneMode = 'tree' | 'document'
 interface OpenDocument {
   projectId: string
   path: string
+  /** File name shown in the header. */
+  name: string
+  /** Extension without the dot, lowercased, as the file listing reports it. */
+  extension: string
 }
 
 export interface FilePaneProps {
@@ -31,19 +35,6 @@ export interface FilePaneProps {
   onResizeStart: (event: React.PointerEvent<HTMLDivElement>) => void
   /** Called when the pane switches between the file tree and a document. */
   onModeChange?: (mode: FilePaneMode) => void
-}
-
-/**
- * The file name and the extension of a project-relative path. The extension
- * is lowercased and carries no dot, like the one the file listing reports.
- */
-function splitDocumentPath(path: string): { name: string; extension: string } {
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  const dot = name.lastIndexOf('.')
-  return {
-    name,
-    extension: dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-  }
 }
 
 function formatSize(bytes: number): string {
@@ -98,15 +89,18 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
   const [openDocument, setOpenDocument] = useState<OpenDocument | null>(null)
   const generationRef = useRef(0)
 
+  // The latest mode callback, so an effect that has to run on a project
+  // change alone does not depend on the identity of the callback.
+  const onModeChangeRef = useRef(onModeChange)
+  useEffect(() => {
+    onModeChangeRef.current = onModeChange
+  }, [onModeChange])
+
   // A document belongs to the project it was opened from: a document of the
   // previous project is never shown in the new one.
   const activeDocument = useMemo(
     () => (openDocument && openDocument.projectId === projectId ? openDocument : null),
     [openDocument, projectId]
-  )
-  const documentInfo = useMemo(
-    () => (activeDocument ? splitDocumentPath(activeDocument.path) : null),
-    [activeDocument]
   )
 
   const loadRoot = useCallback(async () => {
@@ -177,8 +171,8 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
   // closes it and puts the pane back into the file tree.
   useEffect(() => {
     setOpenDocument(null)
-    onModeChange?.('tree')
-  }, [projectId, onModeChange])
+    onModeChangeRef.current?.('tree')
+  }, [projectId])
 
   const refresh = useCallback(() => {
     if (!projectId) return
@@ -242,20 +236,25 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
     (node: FileNode): void => {
       if (!projectId) return
       if (isDocumentExtension(node.extension ?? '')) {
-        setOpenDocument({ projectId, path: node.path })
-        onModeChange?.('document')
+        setOpenDocument({
+          projectId,
+          path: node.path,
+          name: node.name,
+          extension: node.extension ?? ''
+        })
+        onModeChangeRef.current?.('document')
         return
       }
       runFileAction(window.agent.openWithDefault({ projectId, path: node.path }))
     },
-    [projectId, onModeChange]
+    [projectId]
   )
 
   /** Leave the document and show the file tree again. */
   const closeDocument = useCallback((): void => {
     setOpenDocument(null)
-    onModeChange?.('tree')
-  }, [onModeChange])
+    onModeChangeRef.current?.('tree')
+  }, [])
 
   /** Hand the open document to the OS default application. */
   const openDocumentWithDefault = useCallback((): void => {
@@ -365,7 +364,7 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
           onContextMenu={(event) => openMenu(node, event)}
           title={
             isDocumentExtension(node.extension ?? '')
-              ? node.name
+              ? `${node.name} · ${t('hint.openDocument')}`
               : `${node.name} · ${t('hint.openDefault')}`
           }
         >
@@ -442,12 +441,12 @@ export function FilePane(props: FilePaneProps): React.JSX.Element {
       </header>
 
       <div className={`file-pane-body${activeDocument ? ' file-pane-body-document' : ''}`}>
-        {activeDocument && documentInfo ? (
+        {activeDocument ? (
           <DocumentView
             projectId={activeDocument.projectId}
             path={activeDocument.path}
-            name={documentInfo.name}
-            extension={documentInfo.extension}
+            name={activeDocument.name}
+            extension={activeDocument.extension}
             onBack={closeDocument}
             onOpenDefault={openDocumentWithDefault}
           />

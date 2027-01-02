@@ -29,6 +29,7 @@ const en = {
   'menu.copyRelative': 'Copy Relative Path',
 
   'hint.openDefault': 'Double-click to open with the default app',
+  'hint.openDocument': 'Double-click to open in the app',
 
   'error.outside': 'That path is outside the project folder.',
   'error.not_found': 'The folder does not exist.',
@@ -78,6 +79,7 @@ const zh: Record<keyof typeof en, string> = {
   'menu.copyRelative': '复制相对路径',
 
   'hint.openDefault': '双击用默认程序打开',
+  'hint.openDocument': '双击在应用内打开',
 
   'error.outside': '该路径位于项目文件夹之外。',
   'error.not_found': '文件夹不存在。',
