@@ -226,6 +226,22 @@ async function main() {
   check(aborted, 'an aborted download throws')
   check(!fs.existsSync(path.join(outDir, 'slow.bin')), 'the aborted file is removed')
 
+  // The app passes Chromium's `net.fetch` so the download honours the proxy
+  // of the operating system; the injected implementation must be used.
+  let injectedCalls = 0
+  const injectedTarget = path.join(outDir, 'injected.bin')
+  const injected = await downloadToFile({
+    url: 'https://example.invalid/artifact',
+    targetPath: injectedTarget,
+    fetchImpl: async () => {
+      injectedCalls += 1
+      return new Response(payload, { headers: { 'Content-Length': String(payload.length) } })
+    },
+    onProgress: () => undefined
+  })
+  check(injectedCalls === 1, 'the injected fetch implementation is used')
+  check(injected.bytes === payload.length, 'the injected response is written to disk')
+
   server.close()
 
   console.log(`\n${passed} passed, ${failed} failed`)

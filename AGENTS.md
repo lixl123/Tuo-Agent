@@ -238,6 +238,23 @@ download and install it:
   opens the installer with the OS. Only files this module downloaded may be opened, so the
   renderer cannot use the update flow to open arbitrary paths.
 
+### Network access and the system proxy
+
+Node's `fetch` (undici) ignores the proxy settings of the operating system, so on a machine that
+reaches the internet through a local proxy every request fails with `fetch failed` (a connect
+timeout). `src/main/http.ts` therefore routes all main-process requests through Electron's
+`net.fetch` (Chromium's network stack, which honours the system proxy) and falls back to Node's
+`fetch` when Chromium cannot serve the request:
+
+- `httpFetch(url, init)` — the transport used by the update check, the update download, the
+  provider model list and the provider quota meter.
+- `describeNetworkError(error)` — turns Node's opaque `fetch failed` into a message a user can
+  act on.
+
+The pure modules stay free of Electron: `update-download.ts`, `provider-models.ts` and
+`provider-usage.ts` take an injected `fetchImpl`, so `npm run verify:update` and
+`npm run verify:usage` can run them without a browser process.
+
 ### Event flow
 
 1. `AgentHost` subscribes to `session.subscribe(...)` and normalizes pi events into `AgentUiEvent`

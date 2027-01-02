@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import type { UpdateAsset, UpdateInfo, UpdateProgress } from '../shared/protocol.js'
+import { describeNetworkError, httpFetch } from './http.js'
 import { compareVersions, normalizeVersion, pickAsset, type GitHubAsset } from './update-assets.js'
 import { downloadToFile } from './update-download.js'
 
@@ -41,27 +42,27 @@ export async function checkForUpdate(): Promise<UpdateInfo> {
   let payload: GitHubRelease | null = null
 
   try {
-    const response = await fetch(RELEASES_API, { headers: GITHUB_HEADERS })
+    const response = await httpFetch(RELEASES_API, { headers: GITHUB_HEADERS })
     if (response.ok) {
       payload = (await response.json()) as GitHubRelease
     } else if (response.status !== 404) {
       throw new Error(`GitHub responded with ${response.status}`)
     }
   } catch (error) {
-    throw new Error(error instanceof Error ? error.message : String(error))
+    throw new Error(describeNetworkError(error))
   }
 
   if (payload === null) {
     // No `/releases/latest` (404) — look at the release list instead.
     let list: GitHubRelease[]
     try {
-      const response = await fetch(RELEASES_LIST_API, { headers: GITHUB_HEADERS })
+      const response = await httpFetch(RELEASES_LIST_API, { headers: GITHUB_HEADERS })
       if (!response.ok) {
         throw new Error(`GitHub responded with ${response.status}`)
       }
       list = (await response.json()) as GitHubRelease[]
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : String(error))
+      throw new Error(describeNetworkError(error))
     }
 
     const published = list
@@ -132,6 +133,7 @@ export async function downloadUpdate(
     const result = await downloadToFile({
       url: asset.url,
       targetPath: filePath,
+      fetchImpl: httpFetch,
       headers: { 'User-Agent': 'Tuo-Agent' },
       signal: controller.signal,
       onProgress: (progress) =>
@@ -157,7 +159,7 @@ export async function downloadUpdate(
       onProgress({ type: 'cancelled' })
       throw new Error('The download was cancelled.')
     }
-    const message = error instanceof Error ? error.message : String(error)
+    const message = describeNetworkError(error)
     onProgress({ type: 'error', message })
     throw new Error(message)
   } finally {

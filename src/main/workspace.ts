@@ -35,6 +35,7 @@ import {
   type StoredWorkspaceState
 } from './project-store.js'
 import { fetchProviderModels } from './provider-models.js'
+import { httpFetch } from './http.js'
 import { fetchProviderUsage } from './provider-usage.js'
 
 /** The slice of an agent host the workspace service drives. */
@@ -626,7 +627,8 @@ export class WorkspaceService {
           preset: preset.id,
           provider: preset.name,
           usageUrl: preset.usageUrl,
-          apiKey: provider.apiKey
+          apiKey: provider.apiKey,
+          fetchImpl: httpFetch
         })
         reports.push({
           preset: preset.id,
@@ -657,7 +659,7 @@ export class WorkspaceService {
     if (!apiKey) {
       throw new Error('An API key is required to list the models of a provider.')
     }
-    return fetchProviderModels({ baseUrl, apiKey })
+    return fetchProviderModels({ baseUrl, apiKey, fetchImpl: httpFetch })
   }
 
   async addCustomModel(request: AddCustomModelRequest): Promise<CustomProvider[]> {

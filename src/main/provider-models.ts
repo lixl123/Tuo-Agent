@@ -25,11 +25,14 @@ export async function fetchProviderModels(options: {
   baseUrl: string
   apiKey: string
   signal?: AbortSignal
+  /** Injected in tests; the global fetch is used by default. */
+  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
 }): Promise<FetchedProviderModel[]> {
   const endpoint = `${options.baseUrl.replace(/\/+$/, '')}/models`
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const doFetch = options.fetchImpl ?? fetch
 
-  const response = await fetch(endpoint, {
+  const response = await doFetch(endpoint, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${options.apiKey}`,

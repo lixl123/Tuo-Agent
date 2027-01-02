@@ -26,6 +26,12 @@ export interface DownloadOptions {
   signal?: AbortSignal
   /** Called while the bytes arrive. */
   onProgress: (progress: DownloadProgress) => void
+  /**
+   * The request implementation; the global `fetch` is used by default. The
+   * app passes Chromium's `net.fetch` so the download honours the proxy of
+   * the operating system.
+   */
+  fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>
 }
 
 /**
@@ -43,7 +49,8 @@ export async function downloadToFile(options: DownloadOptions): Promise<{
   const { Readable, Transform } = await import('node:stream')
   const { pipeline } = await import('node:stream/promises')
 
-  const response = await fetch(options.url, {
+  const doFetch = options.fetchImpl ?? fetch
+  const response = await doFetch(options.url, {
     headers: options.headers,
     signal: options.signal
   })
