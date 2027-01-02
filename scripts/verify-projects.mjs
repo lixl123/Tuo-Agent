@@ -238,7 +238,7 @@ async function main() {
     const externalUrlModule = await import(
       pathToFileURL(path.join(outDir, 'main/external-url.js')).href
     )
-    const { isExternalUrl } = externalUrlModule
+    const { isExternalUrl, isSamePage } = externalUrlModule
     const { ProjectStore, sanitizeWorkspace } = storeModule
     const { WorkspaceService } = workspaceModule
     const { showInFolder, openWithDefault, copyPath } = fileActionsModule
@@ -1034,6 +1034,36 @@ async function main() {
     check(
       mainSource.includes("from './external-url.js'") && mainSource.includes('isExternalUrl(url)'),
       'the window open handler goes through the allowlist'
+    )
+
+    section('Same page navigation')
+
+    // A reload of the page that is already open has to stay possible (the
+    // Vite dev client does a full reload when HMR cannot patch), while a
+    // remote page must never take over the window.
+    check(
+      isSamePage('http://localhost:5173/', 'http://localhost:5173/'),
+      'a reload of the same URL is the same page'
+    )
+    check(
+      isSamePage('http://localhost:5173/#top', 'http://localhost:5173/'),
+      'a fragment does not make a new page'
+    )
+    check(
+      isSamePage('http://localhost:5173', 'http://localhost:5173/'),
+      'a missing trailing slash does not make a new page'
+    )
+    check(
+      !isSamePage('https://example.com/', 'http://localhost:5173/'),
+      'a remote page is not the same page'
+    )
+    check(
+      !isSamePage('http://localhost:5173/other', 'http://localhost:5173/'),
+      'another path is not the same page'
+    )
+    check(
+      !isSamePage('http://localhost:5173/', ''),
+      'an unreadable current URL is not the same page'
     )
 
     section('File context menu actions')

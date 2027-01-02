@@ -312,10 +312,10 @@ git commit -m "feat: read and write project documents with conflict detection"
 ### Task 2: IPC 接线、preload 桥与外链协议白名单
 
 **Files:**
-- Modify: `src/main/index.ts`（3 个 `ipcMain.handle`；`setWindowOpenHandler` 收紧；`will-navigate` 一律拦截）
-- Create: `src/main/external-url.ts`（外链白名单，不 import electron，可被无头脚本直接 import）
+- Modify: `src/main/index.ts`（3 个 `ipcMain.handle`；`setWindowOpenHandler` 收紧；`will-navigate` 只拦跨页导航）
+- Create: `src/main/external-url.ts`（外链白名单 + 同页判定，不 import electron，可被无头脚本直接 import）
 - Modify: `src/preload/index.ts`（3 个桥方法；桥对象用 `satisfies AgentBridge` 钉住）
-- Test: `scripts/verify-projects.mjs`（新增 `Document IPC surface` 与 `External URL allowlist` 两节）
+- Test: `scripts/verify-projects.mjs`（新增 `Document IPC surface`、`External URL allowlist`、`Same page navigation` 三节）
 
 `src/preload/index.d.ts` 不需要改：该文件只有 `declare global { interface Window { agent: AgentBridge } }`，三个方法由 Task 1 的 `AgentBridge` 声明，渲染层已经能调用。
 
@@ -372,6 +372,16 @@ git commit -m "feat: read and write project documents with conflict detection"
       mainSource.includes("from './external-url.js'") && mainSource.includes('isExternalUrl(url)'),
       'the window open handler goes through the allowlist'
     )
+
+    section('Same page navigation')
+
+    // 同一页面的重载要放行（dev 的 HMR 全量刷新），跨页导航要拒绝。
+    check(isSamePage('http://localhost:5173/', 'http://localhost:5173/'), 'a reload of the same URL is the same page')
+    check(isSamePage('http://localhost:5173/#top', 'http://localhost:5173/'), 'a fragment does not make a new page')
+    check(isSamePage('http://localhost:5173', 'http://localhost:5173/'), 'a missing trailing slash does not make a new page')
+    check(!isSamePage('https://example.com/', 'http://localhost:5173/'), 'a remote page is not the same page')
+    check(!isSamePage('http://localhost:5173/other', 'http://localhost:5173/'), 'another path is not the same page')
+    check(!isSamePage('http://localhost:5173/', ''), 'an unreadable current URL is not the same page')
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
@@ -407,15 +417,18 @@ import 区加 `type FileImageRequest`、`type FileReadRequest`、`type FileWrite
 ```
 
 同窗口导航（`location.href = ...` 或没被拦住的 `<a>`）也要挡住：被导航到的页面会带着 preload，也就带着项目文件读写 IPC。
+但**不能一刀切**：渲染进程侧的 `location.reload()`（Vite dev client 在 HMR 改不动时会做一次全量刷新）
+也会触发 `will-navigate`，一刀切会把 dev 的全量刷新静默取消。所以只拦「目标 URL 与当前页面 URL 不同」的导航。
 
 ```ts
-  // 本应用不需要页内导航……
   mainWindow.webContents.on('will-navigate', (event) => {
-    event.preventDefault()
+    if (!isSamePage(event.url, currentUrl())) {
+      event.preventDefault()
+    }
   })
 ```
 
-`isExternalUrl` 放在新模块 `src/main/external-url.ts`（不 import electron，纯函数，无头脚本可直接 import）：
+`isExternalUrl` 与 `isSamePage` 都放在新模块 `src/main/external-url.ts`（不 import electron，纯函数，无头脚本可直接 import）：
 
 ```ts
 /** Only these protocols may be handed to the OS browser. */
@@ -426,6 +439,24 @@ export function isExternalUrl(url: string): boolean {
   } catch {
     return false
   }
+}
+
+/** The identity of a page: the URL without its fragment and without a trailing slash. */
+export function pageKey(url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.hash = ''
+    const key = parsed.toString()
+    return key.endsWith('/') ? key.slice(0, -1) : key
+  } catch {
+    return url.trim()
+  }
+}
+
+/** True when the navigation only reloads the page that is already open. */
+export function isSamePage(target: string, current: string): boolean {
+  if (!current) return false
+  return pageKey(target) === pageKey(current)
 }
 ```
 

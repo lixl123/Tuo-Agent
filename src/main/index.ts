@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentHost } from './agent-host.js'
-import { isExternalUrl } from './external-url.js'
+import { isExternalUrl, isSamePage } from './external-url.js'
 import { WorkspaceService } from './workspace.js'
 import {
   copyPath,
@@ -152,12 +152,22 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // The app never navigates in place, and a navigated-to page would run with
-  // the preload bridge (and with it the project file IPC). So every
-  // same-window navigation is refused; links meant for a browser go through
-  // the window open handler above instead.
+  // A reload of the page that is already open must stay possible (the Vite
+  // dev client does a full reload when HMR cannot patch), but a remote page
+  // must never take over the window: it would run with the preload bridge and
+  // with it the project file IPC. So only a navigation to a different URL is
+  // refused; links meant for a browser go through the window open handler.
+  const currentUrl = (): string => {
+    try {
+      return mainWindow?.webContents.getURL() ?? ''
+    } catch {
+      return ''
+    }
+  }
   mainWindow.webContents.on('will-navigate', (event) => {
-    event.preventDefault()
+    if (!isSamePage(event.url, currentUrl())) {
+      event.preventDefault()
+    }
   })
 
   // HR_LANG=en|zh forces a locale, HR_SEARCH adds query params (deep links).
