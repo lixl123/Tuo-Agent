@@ -1,0 +1,496 @@
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useNamespace } from '../i18n/index.js'
+import { fileStrings } from '../i18n/files.js'
+import { documentSaveReducer, hasPendingChanges } from '../document-autosave.js'
+import type { DocumentSaveState } from '../document-autosave.js'
+import { renderMarkdown } from '../markdown-renderer.js'
+import { editorLanguageFor, isMarkdownExtension } from '../document-format.js'
+import { documentDirectory, resolveDocumentRelativePath } from '../document-paths.js'
+import { CodeEditor } from './CodeEditor.js'
+import './DocumentView.css'
+
+/** How long the editor waits before an edit is written back to disk. */
+const SAVE_DEBOUNCE_MS = 500
+
+export interface DocumentViewProps {
+  projectId: string
+  /** Project-relative path of the open document. */
+  path: string
+  /** File name shown in the header. */
+  name: string
+  /** Extension without the dot, lowercased. */
+  extension: string
+  /** Called when the user goes back to the file tree. */
+  onBack: () => void
+  /** Called when the user asks the OS to open the file. */
+  onOpenDefault: () => void
+}
+
+/** How the document itself was opened. */
+type LoadState =
+  | { status: 'loading' }
+  | { status: 'ready' }
+  | { status: 'tooLarge' }
+  | { status: 'notUtf8' }
+  | { status: 'error' }
+
+/** What the body of the pane shows. */
+type ViewMode = 'rendered' | 'source'
+
+/** Everything one write to disk needs, captured before the request is sent. */
+interface WriteSnapshot {
+  projectId: string
+  path: string
+  text: string
+  /** The mtime the file had when it was read; a mismatch is a conflict. */
+  expectedModifiedAt?: string
+  /** The size the file had when it was read; a mismatch is a conflict. */
+  expectedSize?: number
+  bom: boolean
+  eol: '\n' | '\r\n'
+}
+
+const INITIAL_STATE: DocumentSaveState = {
+  status: 'idle',
+  text: '',
+  baseline: '',
+  bom: false,
+  eol: '\n'
+}
+
+/**
+ * The document view: one open file in the right-hand pane. A markdown file
+ * can be read as rendered text or edited as source, every other document is
+ * edited as source only. Edits are written back to disk automatically.
+ *
+ * The panel is keyed by the document it shows, so opening another file
+ * remounts it: the pending edit of the old file is flushed to disk before it
+ * goes away.
+ */
+export function DocumentView(props: DocumentViewProps): React.JSX.Element {
+  return <DocumentPanel key={`${props.projectId}:${props.path}`} {...props} />
+}
+
+function DocumentPanel(props: DocumentViewProps): React.JSX.Element {
+  const { projectId, path, name, extension, onBack, onOpenDefault } = props
+  const t = useNamespace(fileStrings)
+
+  const [state, dispatch] = useReducer(documentSaveReducer, INITIAL_STATE)
+  const [load, setLoad] = useState<LoadState>({ status: 'loading' })
+  const [mode, setMode] = useState<ViewMode>('rendered')
+
+  // The latest save state, readable from callbacks that must not be rebuilt
+  // on every keystroke.
+  const stateRef = useRef<DocumentSaveState>(state)
+  stateRef.current = state
+  const mountedRef = useRef(true)
+  // True while a write is running: only one request is in flight at a time.
+  const savingRef = useRef(false)
+  // The text that still has to be written, set while a write is running.
+  const requestedTextRef = useRef<string | null>(null)
+  // The promise of the running write loop.
+  const writePromiseRef = useRef<Promise<void>>(Promise.resolve())
+  // Set when the next write must not carry the expected mtime and size.
+  const forceRef = useRef(false)
+  // The latest flush, so the unmount cleanup can reach it.
+  const flushRef = useRef<(() => Promise<void>) | null>(null)
+  // Bumped when the document changes, so a read that is still in flight for
+  // an older document is dropped.
+  const readGenerationRef = useRef(0)
+  const renderedRef = useRef<HTMLDivElement | null>(null)
+
+  const isMarkdown = isMarkdownExtension(extension)
+  const language = editorLanguageFor(extension)
+  const directory = documentDirectory(path)
+
+  /** Read the document from disk and put it into the save state. */
+  const readDocument = useCallback(
+    async (kind: 'loaded' | 'reloaded'): Promise<void> => {
+      const generation = ++readGenerationRef.current
+      setLoad({ status: 'loading' })
+      try {
+        const result = await window.agent.readProjectFile({ projectId, path })
+        if (generation !== readGenerationRef.current || !mountedRef.current) return
+        if (!result.ok) {
+          setLoad({ status: 'error' })
+          return
+        }
+        if (result.tooLarge) {
+          setLoad({ status: 'tooLarge' })
+          return
+        }
+        if (result.notUtf8) {
+          setLoad({ status: 'notUtf8' })
+          return
+        }
+        if (typeof result.text !== 'string') {
+          setLoad({ status: 'error' })
+          return
+        }
+        const text = result.text
+        const modifiedAt = result.modifiedAt ?? ''
+        const size = result.size ?? 0
+        if (kind === 'loaded') {
+          dispatch({
+            type: 'loaded',
+            text,
+            baseline: text,
+            modifiedAt,
+            size,
+            bom: result.bom ?? false,
+            eol: result.eol ?? '\n'
+          })
+        } else {
+          dispatch({ type: 'reloaded', text, baseline: text, modifiedAt, size })
+        }
+        setLoad({ status: 'ready' })
+      } catch {
+        if (generation !== readGenerationRef.current || !mountedRef.current) return
+        setLoad({ status: 'error' })
+      }
+    },
+    [projectId, path]
+  )
+
+  /**
+   * Write one text to disk. The request carries the mtime and the size the
+   * file had when it was read, so a file that changed in the meantime is
+   * refused instead of overwritten.
+   */
+  const writeOnce = useCallback(
+    async (text: string): Promise<void> => {
+      const current = stateRef.current
+      const force = forceRef.current
+      forceRef.current = false
+      const snapshot: WriteSnapshot = {
+        projectId,
+        path,
+        text,
+        expectedModifiedAt: force ? undefined : current.modifiedAt || undefined,
+        expectedSize: force ? undefined : current.size || undefined,
+        bom: current.bom,
+        eol: current.eol
+      }
+      if (mountedRef.current) dispatch({ type: 'save-started', text })
+      try {
+        const result = await window.agent.writeProjectFile({
+          projectId: snapshot.projectId,
+          path: snapshot.path,
+          text: snapshot.text,
+          expectedModifiedAt: snapshot.expectedModifiedAt,
+          expectedSize: snapshot.expectedSize,
+          bom: snapshot.bom,
+          eol: snapshot.eol
+        })
+        if (!mountedRef.current) return
+        if (result.ok) {
+          const modifiedAt = result.modifiedAt ?? snapshot.expectedModifiedAt ?? ''
+          const size = result.size ?? snapshot.expectedSize ?? 0
+          // The ref is updated right away: a flush that runs before the next
+          // render must not write the same text a second time.
+          stateRef.current = { ...stateRef.current, baseline: text, modifiedAt, size }
+          dispatch({ type: 'save-succeeded', text, modifiedAt, size })
+        } else if (result.conflict) {
+          dispatch({ type: 'save-conflict' })
+        } else {
+          dispatch({ type: 'save-failed', error: result.error ?? 'unreadable' })
+        }
+      } catch {
+        if (mountedRef.current) dispatch({ type: 'save-failed', error: 'unreadable' })
+      }
+    },
+    [projectId, path]
+  )
+
+  /**
+   * Write the given text and keep writing while the text changes. Only one
+   * request is in flight at a time: an edit made during a write is picked up
+   * by the next round of the loop.
+   */
+  const startSave = useCallback(
+    (text: string, options?: { force?: boolean }): Promise<void> => {
+      if (!options?.force && text === stateRef.current.baseline) {
+        return Promise.resolve()
+      }
+      requestedTextRef.current = text
+      if (savingRef.current) {
+        // A write is already running: it picks the text up.
+        return writePromiseRef.current
+      }
+      savingRef.current = true
+      const promise = (async (): Promise<void> => {
+        try {
+          while (requestedTextRef.current !== null) {
+            const requested = requestedTextRef.current
+            requestedTextRef.current = null
+            await writeOnce(requested)
+          }
+        } finally {
+          savingRef.current = false
+        }
+      })()
+      writePromiseRef.current = promise
+      return promise
+    },
+    [writeOnce]
+  )
+
+  /** Write the pending text to disk right away. */
+  const flush = useCallback(async (): Promise<void> => {
+    const current = stateRef.current
+    if (!hasPendingChanges(current)) return
+    requestedTextRef.current = current.text
+    if (savingRef.current) {
+      await writePromiseRef.current
+      return
+    }
+    await startSave(current.text)
+  }, [startSave])
+
+  // Open the document.
+  useEffect(() => {
+    void readDocument('loaded')
+    return () => {
+      // A read that is still in flight belongs to a document that is gone.
+      readGenerationRef.current += 1
+    }
+  }, [readDocument])
+
+  // Save the pending edit half a second after the last keystroke.
+  useEffect(() => {
+    if (state.status !== 'dirty') return
+    const timer = window.setTimeout(() => {
+      void startSave(stateRef.current.text)
+    }, SAVE_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [state.status, state.text, startSave])
+
+  // The pending edit must reach the disk before the document is closed.
+  useEffect(() => {
+    flushRef.current = flush
+    return () => {
+      mountedRef.current = false
+      void flushRef.current?.()
+    }
+  }, [flush])
+
+  const handleChange = useCallback((text: string): void => {
+    dispatch({ type: 'edited', text })
+  }, [])
+
+  const handleBack = useCallback(async (): Promise<void> => {
+    await flushRef.current?.()
+    onBack()
+  }, [onBack])
+
+  const handleReload = useCallback((): void => {
+    void readDocument('reloaded')
+  }, [readDocument])
+
+  const handleOverwrite = useCallback((): void => {
+    forceRef.current = true
+    void startSave(stateRef.current.text, { force: true })
+  }, [startSave])
+
+  // The markdown is only rendered while it is on screen: rendering it on
+  // every keystroke in the source view would slow the editor down.
+  const renderedHtml = useMemo(
+    () => (isMarkdown && mode === 'rendered' ? renderMarkdown(state.text) : ''),
+    [isMarkdown, mode, state.text]
+  )
+
+  // Load the images the document points at. They are served as data URLs by
+  // the main process, so a relative path never reaches the network.
+  useEffect(() => {
+    const container = renderedRef.current
+    if (!container) return
+    const images = Array.from(container.querySelectorAll('img'))
+    if (images.length === 0) return
+    let cancelled = false
+    for (const image of images) {
+      const source = image.getAttribute('src') ?? ''
+      // An URL or a data URL is left alone: the content security policy
+      // decides whether it may be loaded.
+      if (!source || source.includes(':')) continue
+      const target = resolveDocumentRelativePath(directory, source)
+      if (!target) {
+        replaceWithAltText(image, image.alt || t('doc.imageMissing'))
+        continue
+      }
+      void window.agent
+        .readProjectImage({ projectId, path: target })
+        .then((result) => {
+          if (cancelled) return
+          if (result.ok && result.dataUrl) {
+            image.src = result.dataUrl
+            return
+          }
+          replaceWithAltText(image, image.alt || t('doc.imageMissing'))
+        })
+        .catch(() => {
+          if (cancelled) return
+          replaceWithAltText(image, image.alt || t('doc.imageMissing'))
+        })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [renderedHtml, projectId, directory, t])
+
+  /** Open a link in the system browser, but never in the app window. */
+  const handleRenderedClick = useCallback((event: React.MouseEvent<HTMLDivElement>): void => {
+    const target = event.target
+    if (!(target instanceof Element)) return
+    const anchor = target.closest('a')
+    if (!anchor) return
+    const href = anchor.getAttribute('href')
+    if (!href) return
+    // The click must never navigate the app window.
+    event.preventDefault()
+    let url: URL
+    try {
+      url = new URL(href)
+    } catch {
+      return
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'mailto:') {
+      return
+    }
+    window.open(url.href, '_blank')
+  }, [])
+
+  // The save status is only meaningful once the document is open.
+  const statusText = load.status === 'ready' ? statusLabel(state.status, t) : ''
+
+  /** The body of the pane: the document as text, or as rendered markdown. */
+  function renderBody(): React.JSX.Element {
+    if (load.status === 'loading') {
+      return <div className="doc-placeholder">{t('loading')}</div>
+    }
+    if (load.status === 'tooLarge') {
+      return <div className="doc-too-large">{t('doc.tooLarge')}</div>
+    }
+    if (load.status === 'notUtf8') {
+      return <div className="doc-error">{t('doc.notUtf8')}</div>
+    }
+    if (load.status === 'error') {
+      return <div className="doc-error">{t('doc.binary')}</div>
+    }
+    if (!isMarkdown || mode === 'source') {
+      return (
+        <div className="doc-source">
+          <CodeEditor value={state.text} language={language} onChange={handleChange} />
+        </div>
+      )
+    }
+    return (
+      <div
+        className="doc-rendered"
+        ref={renderedRef}
+        onClick={handleRenderedClick}
+        dangerouslySetInnerHTML={{ __html: renderedHtml }}
+      />
+    )
+  }
+
+  return (
+    <div className="doc-view">
+      <header className="doc-head">
+        <button
+          type="button"
+          className="icon-button doc-back"
+          onClick={() => void handleBack()}
+          title={t('doc.back')}
+          aria-label={t('doc.back')}
+        >
+          <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden>
+            <path
+              d="M10 3.5 5.5 8l4.5 4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+        <div className="doc-head-title">
+          <span className="doc-head-name truncate" title={path}>
+            {name}
+          </span>
+          {directory ? (
+            <span className="doc-head-path truncate" title={directory}>
+              {directory}
+            </span>
+          ) : null}
+        </div>
+        <div className="doc-head-actions">
+          {isMarkdown ? (
+            <div className="doc-mode-toggle" role="group">
+              <button
+                type="button"
+                className={`doc-mode-button${mode === 'rendered' ? ' active' : ''}`}
+                onClick={() => setMode('rendered')}
+                aria-pressed={mode === 'rendered'}
+              >
+                {t('doc.preview')}
+              </button>
+              <button
+                type="button"
+                className={`doc-mode-button${mode === 'source' ? ' active' : ''}`}
+                onClick={() => setMode('source')}
+                aria-pressed={mode === 'source'}
+              >
+                {t('doc.edit')}
+              </button>
+            </div>
+          ) : null}
+          <button type="button" className="doc-open-default" onClick={onOpenDefault}>
+            {t('doc.openDefault')}
+          </button>
+          <span className={`doc-status doc-status-${state.status}`} data-status={state.status}>
+            {statusText}
+          </span>
+        </div>
+      </header>
+
+      {state.status === 'conflict' ? (
+        <div className="doc-conflict">
+          <span className="doc-conflict-text">{t('doc.conflict')}</span>
+          <button type="button" className="doc-conflict-button" onClick={handleReload}>
+            {t('doc.reload')}
+          </button>
+          <button type="button" className="doc-conflict-button" onClick={handleOverwrite}>
+            {t('doc.overwrite')}
+          </button>
+        </div>
+      ) : null}
+
+      <div className="doc-body">{renderBody()}</div>
+    </div>
+  )
+}
+
+/** Replace a broken image with the text that stands in for it. */
+function replaceWithAltText(image: HTMLImageElement, text: string): void {
+  const placeholder = document.createElement('span')
+  placeholder.className = 'doc-image-missing'
+  placeholder.textContent = text
+  image.replaceWith(placeholder)
+}
+
+/** The save status shown in the header. */
+function statusLabel(status: DocumentSaveState['status'], t: (key: string) => string): string {
+  switch (status) {
+    case 'saving':
+      return t('doc.saving')
+    case 'dirty':
+      return t('doc.unsaved')
+    case 'conflict':
+      return t('doc.unsaved')
+    case 'error':
+      return t('doc.saveFailed')
+    default:
+      return t('doc.saved')
+  }
+}

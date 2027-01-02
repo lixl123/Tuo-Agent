@@ -34,7 +34,23 @@ const en = {
   'error.not_found': 'The folder does not exist.',
   'error.denied': 'Permission denied while reading this folder.',
   'error.not_directory': 'That path is not a folder.',
-  'error.unreadable': 'This folder could not be read.'
+  'error.unreadable': 'This folder could not be read.',
+
+  'doc.back': 'Back to files',
+  'doc.edit': 'Edit',
+  'doc.preview': 'Preview',
+  'doc.openDefault': 'Open with Default App',
+  'doc.saved': 'Saved',
+  'doc.saving': 'Saving…',
+  'doc.unsaved': 'Unsaved changes',
+  'doc.saveFailed': 'Could not save the file',
+  'doc.conflict': 'This file changed on disk.',
+  'doc.reload': 'Reload from disk',
+  'doc.overwrite': 'Overwrite',
+  'doc.tooLarge': 'This file is too large to open here.',
+  'doc.notUtf8': 'This file is not UTF-8 text and cannot be edited.',
+  'doc.binary': 'This file cannot be opened in the app.',
+  'doc.imageMissing': 'Image not found'
 } as const
 
 const zh: Record<keyof typeof en, string> = {
@@ -67,7 +83,23 @@ const zh: Record<keyof typeof en, string> = {
   'error.not_found': '文件夹不存在。',
   'error.denied': '没有权限读取该文件夹。',
   'error.not_directory': '该路径不是文件夹。',
-  'error.unreadable': '无法读取该文件夹。'
+  'error.unreadable': '无法读取该文件夹。',
+
+  'doc.back': '返回文件列表',
+  'doc.edit': '编辑',
+  'doc.preview': '预览',
+  'doc.openDefault': '用默认程序打开',
+  'doc.saved': '已保存',
+  'doc.saving': '保存中…',
+  'doc.unsaved': '有未保存的改动',
+  'doc.saveFailed': '文件保存失败',
+  'doc.conflict': '该文件在磁盘上已被改动。',
+  'doc.reload': '重新加载',
+  'doc.overwrite': '覆盖写入',
+  'doc.tooLarge': '文件太大，无法在此打开。',
+  'doc.notUtf8': '该文件不是 UTF-8 文本，无法编辑。',
+  'doc.binary': '该文件无法在应用内打开。',
+  'doc.imageMissing': '图片找不到'
 }
 
 export const fileStrings: Namespace = { en, zh }
