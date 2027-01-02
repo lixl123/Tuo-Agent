@@ -159,8 +159,8 @@
     const bomBytes = fs.readFileSync(path.join(docProject, 'bom.md'))
     check(writeBom.ok && bomBytes[0] === 0xef && bomBytes[1] === 0xbb && bomBytes[2] === 0xbf, 'a write keeps the UTF-8 BOM')
 
-    const mode = fs.statSync(path.join(docProject, 'plain.md')).mode & 0o777
-    check(mode === 0o600, 'a write keeps the file permission bits')
+    const plainMode = fs.statSync(path.join(docProject, 'plain.md')).mode & 0o777
+    check(plainMode === 0o600, 'a write keeps the file permission bits')
 
     // 两次连续保存：第二次用第一次写回结果里的 size。
     const readTwice = await service2.readProjectDocument(docProjectId, 'twice.md')
@@ -312,25 +312,27 @@ git commit -m "feat: read and write project documents with conflict detection"
 ### Task 2: IPC 接线、preload 桥与外链协议白名单
 
 **Files:**
-- Modify: `src/main/index.ts`（3 个 `ipcMain.handle`；`setWindowOpenHandler` 收紧）
-- Modify: `src/preload/index.ts`（3 个桥方法）
-- Modify: `src/preload/index.d.ts`（3 个签名）
-- Test: `scripts/verify-projects.mjs`（新增一节 `Document IPC surface`）
+- Modify: `src/main/index.ts`（3 个 `ipcMain.handle`；`setWindowOpenHandler` 收紧；`will-navigate` 一律拦截）
+- Create: `src/main/external-url.ts`（外链白名单，不 import electron，可被无头脚本直接 import）
+- Modify: `src/preload/index.ts`（3 个桥方法；桥对象用 `satisfies AgentBridge` 钉住）
+- Test: `scripts/verify-projects.mjs`（新增 `Document IPC surface` 与 `External URL allowlist` 两节）
+
+`src/preload/index.d.ts` 不需要改：该文件只有 `declare global { interface Window { agent: AgentBridge } }`，三个方法由 Task 1 的 `AgentBridge` 声明，渲染层已经能调用。
+
+> 白名单用行为断言验证，不用源码 grep。`isExternalUrl` 放在独立模块里，无头脚本直接 import 它并逐条断言放行/拒绝的协议。
 
 **Interfaces:**
 - Consumes: Task 1 的 `IPC.readProjectFile` / `IPC.writeProjectFile` / `IPC.readProjectImage`、`FileReadRequest` / `FileWriteRequest` / `FileImageRequest`、`workspace.readProjectDocument` / `workspace.writeProjectDocument` / `workspace.readProjectImage`。
-- Produces: `window.agent.readProjectFile(request: FileReadRequest): Promise<FileReadResult>`、`window.agent.writeProjectFile(request: FileWriteRequest): Promise<FileWriteResult>`、`window.agent.readProjectImage(request: FileImageRequest): Promise<FileImageResult>`；`src/main/index.ts` 里导出的 `isExternalUrl(url: string): boolean`（只放行 `http:` `https:` `mailto:`）。
+- Produces: `window.agent.readProjectFile(request: FileReadRequest): Promise<FileReadResult>`、`window.agent.writeProjectFile(request: FileWriteRequest): Promise<FileWriteResult>`、`window.agent.readProjectImage(request: FileImageRequest): Promise<FileImageResult>`；`src/main/external-url.ts` 里导出的 `isExternalUrl(url: string): boolean`（只放行 `http:` `https:` `mailto:`）。
 
 - [ ] **Step 1: 写失败测试**
 
-在 `scripts/verify-projects.mjs` 的 `section('File context menu IPC surface')` 之后插入：
+在 `scripts/verify-projects.mjs` 的 `buildModules(outDir)` 的 `args` 里加上 `src/main/external-url.ts` 并在 `main()` 里 import它，然后在 `section('File context menu IPC surface')` 之后插入：
 
 ```js
     section('Document IPC surface')
 
-    const protocolSource = fs.readFileSync(path.join(repoRoot, 'src/shared/protocol.ts'), 'utf8')
-    const preloadSource = fs.readFileSync(path.join(repoRoot, 'src/preload/index.ts'), 'utf8')
-    const mainSource = fs.readFileSync(path.join(repoRoot, 'src/main/index.ts'), 'utf8')
+    // protocolSource / preloadSource / mainSource 已在上一节读入，这里复用。
     check(
       protocolSource.includes("readProjectFile: 'files:read'") &&
         protocolSource.includes("writeProjectFile: 'files:write'") &&
@@ -355,9 +357,20 @@ git commit -m "feat: read and write project documents with conflict detection"
         mainSource.includes('IPC.readProjectImage'),
       'the main process handles the document channels'
     )
+
+    section('External URL allowlist')
+
+    // 白名单是唯一挡在 URL 与系统浏览器之间的东西，所以按行为断言，不看源码。
+    check(isExternalUrl('https://example.com/a'), 'an https URL may be opened externally')
+    check(isExternalUrl('http://example.com'), 'an http URL may be opened externally')
+    check(isExternalUrl('mailto:someone@example.com'), 'a mailto URL may be opened externally')
+    check(!isExternalUrl('file:///etc/passwd'), 'a file URL is never opened externally')
+    check(!isExternalUrl('javascript:alert(1)'), 'a javascript URL is never opened externally')
+    check(!isExternalUrl('data:text/html,<script>'), 'a data URL is never opened externally')
+    check(!isExternalUrl('not a url'), 'a malformed URL is never opened externally')
     check(
-      mainSource.includes("'http:'") && mainSource.includes("'https:'") && mainSource.includes("'mailto:'"),
-      'the main process restricts external URLs to http, https and mailto'
+      mainSource.includes("from './external-url.js'") && mainSource.includes('isExternalUrl(url)'),
+      'the window open handler goes through the allowlist'
     )
 ```
 
@@ -393,11 +406,20 @@ import 区加 `type FileImageRequest`、`type FileReadRequest`、`type FileWrite
   })
 ```
 
-并在同文件里加：
+同窗口导航（`location.href = ...` 或没被拦住的 `<a>`）也要挡住：被导航到的页面会带着 preload，也就带着项目文件读写 IPC。
+
+```ts
+  // 本应用不需要页内导航……
+  mainWindow.webContents.on('will-navigate', (event) => {
+    event.preventDefault()
+  })
+```
+
+`isExternalUrl` 放在新模块 `src/main/external-url.ts`（不 import electron，纯函数，无头脚本可直接 import）：
 
 ```ts
 /** Only these protocols may be handed to the OS browser. */
-function isExternalUrl(url: string): boolean {
+export function isExternalUrl(url: string): boolean {
   try {
     const protocol = new URL(url).protocol
     return protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:'
@@ -407,28 +429,38 @@ function isExternalUrl(url: string): boolean {
 }
 ```
 
-- [ ] **Step 4: 在 `src/preload/index.ts` 与 `index.d.ts` 加桥方法**
+`src/main/index.ts` 从这个模块 import，不再自己留一份。
 
-两个文件都加（`index.d.ts` 里是 `declare global` 的 `window.agent` 类型）：
+- [ ] **Step 4: 在 `src/preload/index.ts` 加桥方法**
 
 ```ts
   readProjectFile(request: FileReadRequest): Promise<FileReadResult> {
     return ipcRenderer.invoke(IPC.readProjectFile, request)
-  }
+  },
   writeProjectFile(request: FileWriteRequest): Promise<FileWriteResult> {
     return ipcRenderer.invoke(IPC.writeProjectFile, request)
-  }
+  },
   readProjectImage(request: FileImageRequest): Promise<FileImageResult> {
     return ipcRenderer.invoke(IPC.readProjectImage, request)
   }
 ```
 
-`index.d.ts` 里写成只有签名没有实现体（与既有条目一致）。两个文件的 import 区都要补 `FileImageRequest` / `FileImageResult` / `FileReadRequest` / `FileReadResult` / `FileWriteRequest` / `FileWriteResult`。
+import 区要补 `FileImageRequest` / `FileImageResult` / `FileReadRequest` / `FileReadResult` / `FileWriteRequest` / `FileWriteResult`。
+
+桥对象用 `satisfies AgentBridge` 钉住，运行时桥与渲染层看到的接口一旦漂移，编译期就报错：
+
+```ts
+const bridge = {
+  // ...
+} satisfies AgentBridge
+```
+
+`src/preload/index.d.ts` 不改：三个方法由 Task 1 的 `AgentBridge` 声明，渲染层已经能调用。
 
 - [ ] **Step 5: 运行测试确认通过**
 
 Run: `node scripts/verify-projects.mjs`
-Expected: PASS —— 新一节全 `ok`。
+Expected: PASS —— 新两节全 `ok`。
 
 - [ ] **Step 6: 类型检查**
 
@@ -438,7 +470,7 @@ Expected: 退出码 0。
 - [ ] **Step 7: 提交**
 
 ```bash
-git add src/main/index.ts src/preload/index.ts src/preload/index.d.ts scripts/verify-projects.mjs
+git add src/main/index.ts src/main/external-url.ts src/preload/index.ts scripts/verify-projects.mjs
 git commit -m "feat: expose the document IPC channels through the preload bridge"
 ```
 

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC,
   type AddCustomModelRequest,
+  type AgentBridge,
   type AgentEventEnvelope,
   type AgentState,
   type AppInfo,
@@ -33,6 +34,8 @@ import {
   type WorkspaceEvent
 } from '../shared/protocol.js'
 
+// The bridge is pinned to the interface the renderer sees, so a missing or
+// mistyped method fails the build instead of failing at runtime.
 const bridge = {
   // The platform is a constant of the host, so the renderer can read it
   // synchronously and adapt the chrome before the first paint.
@@ -176,6 +179,6 @@ const bridge = {
     ipcRenderer.on(IPC.workspaceEvent, handler)
     return () => ipcRenderer.removeListener(IPC.workspaceEvent, handler)
   }
-}
+} satisfies AgentBridge
 
 contextBridge.exposeInMainWorld('agent', bridge)

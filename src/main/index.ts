@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentHost } from './agent-host.js'
+import { isExternalUrl } from './external-url.js'
 import { WorkspaceService } from './workspace.js'
 import {
   copyPath,
@@ -98,16 +99,6 @@ const fileActionDeps: FileActionDeps = {
   writeText: (text) => clipboard.writeText(text)
 }
 
-/** Only these protocols may be handed to the OS browser. */
-export function isExternalUrl(url: string): boolean {
-  try {
-    const protocol = new URL(url).protocol
-    return protocol === 'http:' || protocol === 'https:' || protocol === 'mailto:'
-  } catch {
-    return false
-  }
-}
-
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -159,6 +150,14 @@ function createWindow(): void {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isExternalUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+
+  // The app never navigates in place, and a navigated-to page would run with
+  // the preload bridge (and with it the project file IPC). So every
+  // same-window navigation is refused; links meant for a browser go through
+  // the window open handler above instead.
+  mainWindow.webContents.on('will-navigate', (event) => {
+    event.preventDefault()
   })
 
   // HR_LANG=en|zh forces a locale, HR_SEARCH adds query params (deep links).

@@ -66,6 +66,7 @@ function buildModules(outDir) {
     path.join(repoRoot, 'src/main/workspace.ts'),
     path.join(repoRoot, 'src/main/file-actions.ts'),
     path.join(repoRoot, 'src/main/document-io.ts'),
+    path.join(repoRoot, 'src/main/external-url.ts'),
     '--outDir',
     outDir,
     '--rootDir',
@@ -234,6 +235,10 @@ async function main() {
     const fileActionsModule = await import(
       pathToFileURL(path.join(outDir, 'main/file-actions.js')).href
     )
+    const externalUrlModule = await import(
+      pathToFileURL(path.join(outDir, 'main/external-url.js')).href
+    )
+    const { isExternalUrl } = externalUrlModule
     const { ProjectStore, sanitizeWorkspace } = storeModule
     const { WorkspaceService } = workspaceModule
     const { showInFolder, openWithDefault, copyPath } = fileActionsModule
@@ -1014,9 +1019,21 @@ async function main() {
         mainSource.includes('IPC.readProjectImage'),
       'the main process handles the document channels'
     )
+
+    section('External URL allowlist')
+
+    // The allowlist is the only thing standing between a URL and the OS
+    // browser, so it is checked by behaviour instead of by reading the source.
+    check(isExternalUrl('https://example.com/a'), 'an https URL may be opened externally')
+    check(isExternalUrl('http://example.com'), 'an http URL may be opened externally')
+    check(isExternalUrl('mailto:someone@example.com'), 'a mailto URL may be opened externally')
+    check(!isExternalUrl('file:///etc/passwd'), 'a file URL is never opened externally')
+    check(!isExternalUrl('javascript:alert(1)'), 'a javascript URL is never opened externally')
+    check(!isExternalUrl('data:text/html,<script>'), 'a data URL is never opened externally')
+    check(!isExternalUrl('not a url'), 'a malformed URL is never opened externally')
     check(
-      mainSource.includes("'http:'") && mainSource.includes("'https:'") && mainSource.includes("'mailto:'"),
-      'the main process restricts external URLs to http, https and mailto'
+      mainSource.includes("from './external-url.js'") && mainSource.includes('isExternalUrl(url)'),
+      'the window open handler goes through the allowlist'
     )
 
     section('File context menu actions')
