@@ -1,3 +1,5 @@
+import type { FileErrorCode } from '../../shared/protocol.js'
+
 export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'conflict' | 'error'
 
 export interface DocumentSaveState {
@@ -6,6 +8,8 @@ export interface DocumentSaveState {
   text: string
   /** The text as it was last read from or written to disk. */
   baseline: string
+  /** The text handed to the write that is currently in flight. */
+  pendingText?: string
   /** The mtime of the file as last read or written. */
   modifiedAt?: string
   /** The size in bytes of the file as last read or written. */
@@ -15,7 +19,7 @@ export interface DocumentSaveState {
   /** The dominant line ending of the file. */
   eol: '\n' | '\r\n'
   /** The error code of the last failed save. */
-  error?: string
+  error?: FileErrorCode
 }
 
 export type DocumentSaveAction =
@@ -29,10 +33,10 @@ export type DocumentSaveAction =
       eol: '\n' | '\r\n'
     }
   | { type: 'edited'; text: string }
-  | { type: 'save-started' }
-  | { type: 'save-succeeded'; modifiedAt: string; size: number }
+  | { type: 'save-started'; text: string }
+  | { type: 'save-succeeded'; text: string; modifiedAt: string; size: number }
   | { type: 'save-conflict' }
-  | { type: 'save-failed'; error: string }
+  | { type: 'save-failed'; error: FileErrorCode }
   | { type: 'reloaded'; text: string; baseline: string; modifiedAt: string; size: number }
 
 /**
@@ -42,6 +46,11 @@ export type DocumentSaveAction =
  * baseline; editing marks the document dirty until a save succeeds. A
  * conflict or a failure keeps the pending changes so the user can decide
  * what to do with them.
+ *
+ * A save reports the text that was actually written, not the text the editor
+ * holds when the write returns: text typed while the write was in flight is
+ * not on disk yet, so the baseline becomes the written text and the document
+ * stays dirty until the next save.
  */
 export function documentSaveReducer(
   state: DocumentSaveState,
@@ -53,6 +62,7 @@ export function documentSaveReducer(
         status: 'idle',
         text: action.text,
         baseline: action.baseline,
+        pendingText: undefined,
         modifiedAt: action.modifiedAt,
         size: action.size,
         bom: action.bom,
@@ -64,6 +74,7 @@ export function documentSaveReducer(
         status: 'idle',
         text: action.text,
         baseline: action.baseline,
+        pendingText: undefined,
         modifiedAt: action.modifiedAt,
         size: action.size,
         bom: state.bom,
@@ -78,20 +89,21 @@ export function documentSaveReducer(
         error: undefined
       }
     case 'save-started':
-      return { ...state, status: 'saving' }
+      return { ...state, status: 'saving', pendingText: action.text }
     case 'save-succeeded':
       return {
         ...state,
-        status: 'saved',
-        baseline: state.text,
+        status: state.text === action.text ? 'saved' : 'dirty',
+        baseline: action.text,
+        pendingText: undefined,
         modifiedAt: action.modifiedAt,
         size: action.size,
         error: undefined
       }
     case 'save-conflict':
-      return { ...state, status: 'conflict' }
+      return { ...state, status: 'conflict', pendingText: undefined }
     case 'save-failed':
-      return { ...state, status: 'error', error: action.error }
+      return { ...state, status: 'error', pendingText: undefined, error: action.error }
   }
 }
 

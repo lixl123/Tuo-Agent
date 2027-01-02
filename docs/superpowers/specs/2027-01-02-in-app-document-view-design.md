@@ -1,6 +1,6 @@
 # 应用内文档视图设计（双击直接打开 md）
 
-- 版本：1.3
+- 版本：1.4
 - 状态：待评审
 - 最后更新：2027-01-02
 
@@ -11,6 +11,8 @@
 > 1.2 修订：写计划时定下两处与 1.1 的差异——`document-io.ts` 改为直接用 `node:fs/promises`（与 `project-files.ts` 一致，不注入 fs 依赖，无头测试用真实临时目录）；`FileWriteRequest` 增加 `bom` 与 `eol`，由渲染层把读文件时拿到的 BOM/行尾原样带回去。
 >
 > 1.3 修订：`FileWriteResult` 增加 `size`（写回后磁盘上的字节数）。渲染层下一次保存的 `expectedSize` 必须用它，不能用读文件时的旧大小，也不能自己按字符数算——CRLF 文件的字节数算不对。
+>
+> 1.4 修订：自动保存的基线语义定死——`save-started` 带上待写文本、`save-succeeded` 带上**实际写出去的那份文本**，reducer 以写出的文本为新 baseline；写入期间新敲的内容不在 baseline 里，保存完成后状态仍是 `dirty`，防抖保存会自己再跑一轮。（旧写法「保存成功后比较 `state.text` 与新 baseline 再 dispatch `edited`」永远不触发：两者恒等，会把没落盘的字静默丢掉。）
 
 ## 1. 意图
 
@@ -243,7 +245,10 @@ export async function readProjectImage(root: string, relativePath: string): Prom
 
 - CodeMirror 的 `updateListener` → `onChange(text)` → 组件内 `useState` 保存草稿并标记 dirty。
 - `useEffect` 里做 500 ms 防抖 → `window.agent.writeProjectFile({ projectId, path, text, expectedModifiedAt })`。
-- 保存成功：更新 `modifiedAt`、清 dirty、头部显示「已保存」。
+- 保存的基线是**实际写出去的那份文本**：发起写请求时把待写文本交给 `save-started`，写回来时把同一份文本交给 `save-succeeded`，reducer 用它做新 baseline。
+  - 写入期间新敲的字不在写出去的那份文本里，所以 `state.text !== baseline`，保存完成后状态保持 `dirty`，头部显示「有未保存的改动」，防抖保存会自己再跑一轮把新内容存下去。
+  - 不需要「保存后再比较一次、再 dispatch `edited`」那套补救：那样比的是同一份文本，永远相等，会把没落盘的字静默丢掉。
+- 保存成功：更新 `modifiedAt` 与写回后的字节数，基线换成写出去的文本；编辑器当前文本与它相同时头部显示「已保存」，不同时显示「有未保存的改动」。
 - 返回 `conflict`：头部显示冲突横幅与两个按钮——
   - 「重新加载」：重新 `files:read`，丢弃本地草稿；
   - 「覆盖」：不带 `expectedModifiedAt` 再写一次。

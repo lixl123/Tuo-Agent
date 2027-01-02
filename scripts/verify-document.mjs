@@ -33,6 +33,14 @@ function section(label) {
   console.log(`\n${label}`)
 }
 
+/** A failed compile, carrying the compiler diagnostics. */
+class CompileError extends Error {
+  constructor(diagnostics) {
+    super(diagnostics)
+    this.name = 'CompileError'
+  }
+}
+
 function buildModules(outDir) {
   const args = [
     tscBin,
@@ -56,7 +64,18 @@ function buildModules(outDir) {
     '--esModuleInterop',
     '--allowSyntheticDefaultImports'
   ]
-  execFileSync(process.execPath, args, { stdio: 'pipe' })
+  try {
+    execFileSync(process.execPath, args, { stdio: 'pipe' })
+  } catch (error) {
+    // Report the compiler diagnostics instead of the raw buffer.
+    const diagnostics = [
+      error.stdout ? error.stdout.toString() : '',
+      error.stderr ? error.stderr.toString() : ''
+    ]
+      .join('')
+      .trim()
+    throw new CompileError(diagnostics || 'tsc failed without diagnostics')
+  }
   fs.writeFileSync(path.join(outDir, 'package.json'), '{"type":"module"}\n')
   // The compiled renderer imports `markdown-it`; Node resolves packages from
   // the compiled file's directory upwards, so the repository's modules are
@@ -165,10 +184,12 @@ async function main() {
     )
     const edited = documentSaveReducer(loaded, { type: 'edited', text: '# B\n' })
     check(edited.status === 'dirty' && hasPendingChanges(edited), 'an edit marks the document dirty')
-    const started = documentSaveReducer(edited, { type: 'save-started' })
+    const started = documentSaveReducer(edited, { type: 'save-started', text: '# B\n' })
     check(started.status === 'saving', 'saving is its own state')
+    check(started.pendingText === '# B\n', 'the save remembers the text it is writing')
     const succeeded = documentSaveReducer(started, {
       type: 'save-succeeded',
+      text: '# B\n',
       modifiedAt: '2027-01-02T00:01:00.000Z',
       size: 5
     })
@@ -177,16 +198,38 @@ async function main() {
       'a successful save updates the baseline'
     )
     check(!hasPendingChanges(succeeded), 'a saved document has no pending changes')
-    const conflicted = documentSaveReducer(started, { type: 'save-conflict' })
+    check(succeeded.pendingText === undefined, 'a finished save clears the in-flight text')
+
+    // The user keeps typing while the write is in flight: the tail is not on
+    // disk, so the document stays dirty.
+    const editedAgain = documentSaveReducer(succeeded, { type: 'edited', text: '# C\n' })
+    const savingAgain = documentSaveReducer(editedAgain, { type: 'save-started', text: '# C\n' })
+    const typedDuringSave = documentSaveReducer(savingAgain, { type: 'edited', text: '# C\nD\n' })
+    const partial = documentSaveReducer(typedDuringSave, {
+      type: 'save-succeeded',
+      text: '# C\n',
+      modifiedAt: '2027-01-02T00:01:30.000Z',
+      size: 5
+    })
+    check(partial.status === 'dirty', 'text typed during a save leaves the document dirty')
+    check(partial.baseline === '# C\n', 'the baseline is the text that was written')
+    check(hasPendingChanges(partial), 'text typed during a save stays pending')
+
+    const conflicted = documentSaveReducer(savingAgain, { type: 'save-conflict' })
     check(
       conflicted.status === 'conflict' && hasPendingChanges(conflicted),
       'a conflict keeps the pending changes'
     )
-    const saveFailed = documentSaveReducer(started, { type: 'save-failed', error: 'unreadable' })
+    check(conflicted.pendingText === undefined, 'a conflict clears the in-flight text')
+    const saveFailed = documentSaveReducer(savingAgain, {
+      type: 'save-failed',
+      error: 'unreadable'
+    })
     check(
       saveFailed.status === 'error' && saveFailed.error === 'unreadable',
       'a failed save keeps the error'
     )
+    check(saveFailed.pendingText === undefined, 'a failed save clears the in-flight text')
     const reloaded = documentSaveReducer(conflicted, {
       type: 'reloaded',
       text: '# C\n',
@@ -204,6 +247,13 @@ async function main() {
       console.error('Failed checks:\n' + failures.map((line) => `  - ${line}`).join('\n'))
       process.exitCode = 1
     }
+  } catch (error) {
+    if (error instanceof CompileError) {
+      console.error(`\nThe document modules failed to compile:\n${error.message}`)
+      process.exitCode = 1
+      return
+    }
+    throw error
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   }

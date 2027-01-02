@@ -578,15 +578,26 @@ git commit -m "feat: expose the document IPC channels through the preload bridge
     check(loaded.status === 'idle' && loaded.modifiedAt === '2027-01-02T00:00:00.000Z', 'loading a file starts idle with its mtime')
     const edited = documentSaveReducer(loaded, { type: 'edited', text: '# B\n' })
     check(edited.status === 'dirty' && hasPendingChanges(edited), 'an edit marks the document dirty')
-    const started = documentSaveReducer(edited, { type: 'save-started' })
+    const started = documentSaveReducer(edited, { type: 'save-started', text: '# B\n' })
     check(started.status === 'saving', 'saving is its own state')
-    const succeeded = documentSaveReducer(started, { type: 'save-succeeded', modifiedAt: '2027-01-02T00:01:00.000Z', size: 5 })
+    check(started.pendingText === '# B\n', 'the save remembers the text it is writing')
+    const succeeded = documentSaveReducer(started, { type: 'save-succeeded', text: '# B\n', modifiedAt: '2027-01-02T00:01:00.000Z', size: 5 })
     check(succeeded.status === 'saved' && succeeded.baseline === '# B\n', 'a successful save updates the baseline')
     check(!hasPendingChanges(succeeded), 'a saved document has no pending changes')
-    const conflicted = documentSaveReducer(started, { type: 'save-conflict' })
+    check(succeeded.pendingText === undefined, 'a finished save clears the in-flight text')
+    const editedAgain = documentSaveReducer(succeeded, { type: 'edited', text: '# C\n' })
+    const savingAgain = documentSaveReducer(editedAgain, { type: 'save-started', text: '# C\n' })
+    const typedDuringSave = documentSaveReducer(savingAgain, { type: 'edited', text: '# C\nD\n' })
+    const partial = documentSaveReducer(typedDuringSave, { type: 'save-succeeded', text: '# C\n', modifiedAt: '2027-01-02T00:01:30.000Z', size: 5 })
+    check(partial.status === 'dirty', 'text typed during a save leaves the document dirty')
+    check(partial.baseline === '# C\n', 'the baseline is the text that was written')
+    check(hasPendingChanges(partial), 'text typed during a save stays pending')
+    const conflicted = documentSaveReducer(savingAgain, { type: 'save-conflict' })
     check(conflicted.status === 'conflict' && hasPendingChanges(conflicted), 'a conflict keeps the pending changes')
-    const failed = documentSaveReducer(started, { type: 'save-failed', error: 'unreadable' })
-    check(failed.status === 'error' && failed.error === 'unreadable', 'a failed save keeps the error')
+    check(conflicted.pendingText === undefined, 'a conflict clears the in-flight text')
+    const saveFailed = documentSaveReducer(savingAgain, { type: 'save-failed', error: 'unreadable' })
+    check(saveFailed.status === 'error' && saveFailed.error === 'unreadable', 'a failed save keeps the error')
+    check(saveFailed.pendingText === undefined, 'a failed save clears the in-flight text')
     const reloaded = documentSaveReducer(conflicted, { type: 'reloaded', text: '# C\n', baseline: '# C\n', modifiedAt: '2027-01-02T00:02:00.000Z', size: 5 })
     check(reloaded.status === 'idle' && reloaded.text === '# C\n', 'reloading from disk replaces the text and clears the conflict')
 ```
@@ -661,6 +672,8 @@ export function renderMarkdown(text: string): string {
 - [ ] **Step 5: 写 `src/renderer/src/document-autosave.ts`**
 
 ```ts
+import type { FileErrorCode } from '../../shared/protocol.js'
+
 export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'conflict' | 'error'
 
 export interface DocumentSaveState {
@@ -669,6 +682,8 @@ export interface DocumentSaveState {
   text: string
   /** The text as it was last read from or written to disk. */
   baseline: string
+  /** The text handed to the write that is currently in flight. */
+  pendingText?: string
   /** The mtime of the file as last read or written. */
   modifiedAt?: string
   /** The size in bytes of the file as last read or written. */
@@ -678,28 +693,28 @@ export interface DocumentSaveState {
   /** The dominant line ending of the file. */
   eol: '\n' | '\r\n'
   /** The error code of the last failed save. */
-  error?: string
+  error?: FileErrorCode
 }
 
 export type DocumentSaveAction =
   | { type: 'loaded'; text: string; baseline: string; modifiedAt: string; size: number; bom: boolean; eol: '\n' | '\r\n' }
   | { type: 'edited'; text: string }
-  | { type: 'save-started' }
-  | { type: 'save-succeeded'; modifiedAt: string; size: number }
+  | { type: 'save-started'; text: string }
+  | { type: 'save-succeeded'; text: string; modifiedAt: string; size: number }
   | { type: 'save-conflict' }
-  | { type: 'save-failed'; error: string }
+  | { type: 'save-failed'; error: FileErrorCode }
   | { type: 'reloaded'; text: string; baseline: string; modifiedAt: string; size: number }
 ```
 
 reducer 语义（逐条对上测试）：
 
-- `loaded` / `reloaded` → `status: 'idle'`，`text` 与 `baseline` 都设为传入值，`modifiedAt`/`size` 更新，`bom`/`eol` 保留原值（`loaded` 传新值，`reloaded` 保留），`error` 清空。
+- `loaded` / `reloaded` → `status: 'idle'`，`text` 与 `baseline` 都设为传入值，`modifiedAt`/`size` 更新，`bom`/`eol` 保留原值（`loaded` 传新值，`reloaded` 保留），`error` 与 `pendingText` 清空。
   - 注意 `reloaded` 不带 `bom`/`eol`，实现里沿用 state 里已有的值。
 - `edited` → `status: 'dirty'`，`text` 更新；`text === baseline` 时回到 `'idle'`。
-- `save-started` → `status: 'saving'`。
-- `save-succeeded` → `status: 'saved'`，`baseline = state.text`，`modifiedAt`/`size` 更新。
-- `save-conflict` → `status: 'conflict'`。
-- `save-failed` → `status: 'error'`，`error` 记下。
+- `save-started` → `status: 'saving'`，`pendingText` 记下**这次要写出去的文本**。
+- `save-succeeded` → `baseline = action.text`（**实际写出去的那份**，不是编辑器当前文本），`pendingText` 清空，`modifiedAt`/`size` 更新；`status` 按 `state.text === action.text` 决定：相等 → `'saved'`，不等 → `'dirty'`（写入期间又打了字，那部分还没落盘，防抖保存会再跑一轮）。
+- `save-conflict` → `status: 'conflict'`，`pendingText` 清空。
+- `save-failed` → `status: 'error'`，`error` 记下，`pendingText` 清空。
 - `hasPendingChanges(state)` → `state.text !== state.baseline`。
 
 - [ ] **Step 6: 运行测试确认通过**
@@ -806,14 +821,16 @@ export function DocumentView(props: DocumentViewProps): React.JSX.Element
 
 1. 打开文件：`useEffect` 里 `window.agent.readProjectFile({ projectId, path })`；`ok` 且有 `text` → `dispatch({ type: 'loaded', ... })`；`tooLarge` → 显示 `doc.tooLarge`；`notUtf8` → 显示 `doc.notUtf8` 且**只读**；`error` → 显示对应错误文案。
 2. 编辑：`CodeEditor` 的 `onChange` → `dispatch({ type: 'edited', text })`。
-3. 自动保存：`useEffect` 依赖 `state.status === 'dirty'` 与 `state.text`，起一个 500 ms 的定时器；定时器到点 → `dispatch({ type: 'save-started' })` 并调 `window.agent.writeProjectFile({ projectId, path, text: state.text, expectedModifiedAt: state.modifiedAt, expectedSize: state.size, bom: state.bom, eol: state.eol })`。其中 `state.modifiedAt` 与 `state.size` 始终是**上一次读或写的结果**（写的结果见第 4 条），不能一直拿打开文件时的旧值。
-4. 保存结果：`ok` → `dispatch({ type: 'save-succeeded', modifiedAt: result.modifiedAt, size: result.size })`；`conflict` → `dispatch({ type: 'save-conflict' })`；其他 → `dispatch({ type: 'save-failed', error: result.error })`。
+3. 自动保存：`useEffect` 依赖 `state.status === 'dirty'` 与 `state.text`，起一个 500 ms 的定时器；定时器到点 → `dispatch({ type: 'save-started', text: state.text })` 并调 `window.agent.writeProjectFile({ projectId, path, text: state.text, expectedModifiedAt: state.modifiedAt, expectedSize: state.size, bom: state.bom, eol: state.eol })`。其中 `state.modifiedAt` 与 `state.size` 始终是**上一次读或写的结果**（写的结果见第 4 条），不能一直拿打开文件时的旧值。
+   - `save-started` 与 `save-succeeded` 都要带上**这次写出去的文本**（`save-started` 带上 `state.text`，`save-succeeded` 带上写请求发出去的那份 `text`）。reducer 以这份文本为新 baseline，写入期间新敲的字符因此不会被误判成已保存。
+4. 保存结果：`ok` → `dispatch({ type: 'save-succeeded', text: writtenText, modifiedAt: result.modifiedAt, size: result.size })`；`conflict` → `dispatch({ type: 'save-conflict' })`；其他 → `dispatch({ type: 'save-failed', error: result.error })`。
+   - `writtenText`：这次写请求实际发出去的文本（发起写请求时记下的那份，不是写回来时编辑器里的文本）。
    - `result.size`：主进程写回后磁盘上的字节数（`FileWriteResult.size`）。**下一次保存的 `expectedSize` 用它**。
    - **不要**在渲染层自己算字节数：`TextEncoder` 那套对 CRLF 文件算不对，会把下一次保存变成假冲突。
    - **必须更新 `modifiedAt`**（用主进程返回的值），否则第二次保存必然误报冲突。
 5. 冲突 UI：`status === 'conflict'` 时在头部下方显示一条 `.doc-conflict` 横条，文案 `doc.conflict`，两个按钮：`doc.reload`（重新 `readProjectFile` 并 `dispatch({ type: 'reloaded', ... })`）与 `doc.overwrite`（再调一次 `writeProjectFile`，**不带** `expectedModifiedAt` / `expectedSize`）。
 6. 卸载 / 切换文件：`useEffect` 的 cleanup 里，如果 `state.text !== state.baseline`，**同步触发一次保存**（用一个 `flushRef` 记住最新的 save 函数；cleanup 里调用它）。切换项目由 `FilePane` 卸载本组件触发，同样走到 cleanup。
-7. 并发控制：同一时刻只允许一个写请求在飞——用 `savingRef` 标记；保存期间又发生编辑，等这次保存结束后再触发一次保存（依赖 `status` 从 `saving` 回到 `saved`/`error` 后，文本仍与 baseline 不同 → 再次进入 `dirty` → 定时器再跑）。实现方式：`save-succeeded` 后比较 `state.text` 与新 baseline，不等则 `dispatch({ type: 'edited', text: state.text })` 回到 dirty。
+7. 并发控制：同一时刻只允许一个写请求在飞——用 `savingRef` 标记；保存期间又发生编辑，等这次保存结束后再触发一次保存。实现方式：reducer 以**实际写出去的文本**为新 baseline，写入期间新敲的内容不在 baseline 里，所以 `save-succeeded` 后 `state.text !== baseline`，reducer 直接给出 `status: 'dirty'`，防抖保存会自己再跑一轮把新内容存下去（**不需要**在渲染层再比较再 dispatch `edited`）。
 
 **渲染态的细节：**
 
